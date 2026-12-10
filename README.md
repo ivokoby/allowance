@@ -10,6 +10,8 @@ Card subscriptions work because the merchant can pull money; crypto wallets
 only push. Allowance adds the "pull" without giving anyone custody: the limit
 is enforced by the chain, not by the merchant's goodwill.
 
+**Live app (preprod):** https://allowance.coords-residency.workers.dev
+
 ## Team
 
 - Ivo — [@ivokoby](https://github.com/ivokoby) (design, development)
