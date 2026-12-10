@@ -45,7 +45,7 @@ const home = computed(() => route.name === 'home')
 
   <footer class="foot">
     <div class="wrap foot__in">
-      <BrandMark :px="2" />
+      <BrandMark :px="3" />
       <span class="c-dim">Non-custodial recurring payments on Cardano · built on contracts-library</span>
       <RouterLink to="/transparency" class="c-dim">How it works on-chain</RouterLink>
     </div>

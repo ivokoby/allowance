@@ -23,6 +23,9 @@ const steps = [
     <div class="wrap hero__in">
       <h1 class="hero__title"><ScrambleText text="Allowance" :delay="250" :stagger="85" /></h1>
       <p class="hero__sub" v-reveal="700">Recurring payments on Cardano.</p>
+      <p class="hero__lede" v-reveal="780">
+        Subscribe with stablecoins that stay in a wallet you own. The merchant can only charge the agreed price, once per period, and you cancel whenever you want.
+      </p>
       <div class="hero__cta" v-reveal="850">
         <RouterLink to="/subscribe/live-demo" class="btn btn--solid btn--lg">Try it <ArrowRight :stroke-width="1.5" /></RouterLink>
         <RouterLink to="/merchant" class="btn btn--ghost btn--lg">For merchants</RouterLink>
@@ -67,16 +70,17 @@ const steps = [
 </template>
 
 <style scoped>
-.hero { position: relative; overflow: hidden; min-height: calc(100vh - var(--nav-h)); display: flex; align-items: center; margin-top: calc(var(--nav-h) * -1); padding-top: var(--nav-h); }
+.hero { position: relative; overflow: hidden; min-height: 100vh; display: flex; align-items: flex-end; margin-top: calc(var(--nav-h) * -1); padding-top: var(--nav-h); }
 .hero__waves { inset: 0; }
-.hero__in { position: relative; padding-top: 64px; padding-bottom: 96px; }
+.hero__in { position: relative; padding-top: 64px; padding-bottom: 72px; }
 .hero__title {
   font-family: var(--serif); font-style: italic; font-weight: 400;
   font-size: clamp(76px, 13vw, 184px); line-height: .9; letter-spacing: -0.02em;
   margin-left: -0.04em;
 }
+.hero__lede { margin-top: 14px; max-width: 520px; font-size: 15px; line-height: 1.6; color: var(--g2); text-wrap: pretty; }
 .hero__sub { margin-top: 18px; font-size: clamp(18px, 1.7vw, 24px); letter-spacing: -0.02em; color: var(--g1); }
-.hero__cta { display: flex; gap: 8px; margin-top: 40px; flex-wrap: wrap; }
+.hero__cta { display: flex; gap: 8px; margin-top: 32px; flex-wrap: wrap; }
 
 .sec { padding: 120px 0; border-top: 1px solid var(--line); scroll-margin-top: var(--nav-h); }
 .sec .label { margin-bottom: 14px; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
