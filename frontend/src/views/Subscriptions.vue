@@ -10,7 +10,7 @@ import { explorerAddress } from '@/config'
 import PeriodMeter from '@/components/PeriodMeter.vue'
 
 const now = useNow()
-const subs = computed(() => allowance.subscriptions())
+const subs = computed(() => allowance.mine())
 const active = computed(() => subs.value.filter((s) => s.status === 'active'))
 
 const ui = reactive<Record<string, { panel: '' | 'topup' | 'cancel'; amount: string; busy: boolean; msg: string; err: string }>>({})

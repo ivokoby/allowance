@@ -13,6 +13,7 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
+    "allowance-off-chain": "file:../off-chain",
     "lucide-vue-next": "^1.0.0",
     "reka-ui": "^2.12.0",
     "vue": "^3.5.47",

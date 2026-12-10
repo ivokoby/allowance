@@ -9,6 +9,15 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills'
 export default defineConfig(({ mode }) => {
   const root = loadEnv(mode, fileURLToPath(new URL('..', import.meta.url)), '')
   const network = root.CARDANO_NETWORK || 'preprod'
+  // Koios answers without CORS headers: the app calls /koios/… on its own
+  // origin and this forwards it (src/chain/provider.ts).
+  const koios = {
+    '/koios': {
+      target: `https://${network === 'mainnet' ? 'api' : network}.koios.rest`,
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/koios/, ''),
+    },
+  }
 
   return {
     plugins: [
@@ -25,11 +34,16 @@ export default defineConfig(({ mode }) => {
     },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+      // The SDK (../off-chain, linked as allowance-off-chain) brings its own
+      // node_modules: resolve these from the app's, so there is one copy.
+      dedupe: ['@meshsdk/core', '@meshsdk/core-cst', '@contracts-library/meshjs'],
     },
     server: {
       // Allow reading ../blueprint/plutus.json (produced by the on-chain build).
       fs: { allow: ['..'] },
+      proxy: koios,
     },
+    preview: { proxy: koios },
     build: {
       target: 'esnext',
       chunkSizeWarningLimit: 8000,

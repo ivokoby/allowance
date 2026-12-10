@@ -5,8 +5,9 @@ default:
     @just --list
 
 # Install dependencies when missing
+# Install dependencies when missing, or when package.json changed since
 install:
-    @test -d node_modules || npm ci
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
 # Start the dev server on http://localhost:5173
 dev: install

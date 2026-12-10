@@ -11,8 +11,8 @@ const MIN = 60_000
 const DAY = 86_400_000
 const KEY = 'allowance:demo:v1'
 
-/** Min UTxO (~1.5 ADA) + 2 registered rules × 2 ADA deposit, all refundable on cancel. */
-export const LOCKED_LOVELACE = 5_500_000n
+/** The wallet UTxO (3 ADA) + 3 registered rules × 2 ADA deposit, all refundable on cancel. */
+export const LOCKED_LOVELACE = 9_000_000n
 
 const tUSD: Token = { symbol: 'tUSD', decimals: 6, unit: '' }
 const units = (n: number) => BigInt(Math.round(n * 1_000_000))
@@ -85,6 +85,14 @@ export function createDemoService(): AllowanceService & { reset(): void } {
 
   return {
     mode: 'demo',
+    lockedLovelace: LOCKED_LOVELACE,
+    sync: { loading: false, error: '', updatedAt: 0 },
+    async refresh() {},
+    mine: () => subs,
+    async faucet() {
+      await wait()
+      return fakeHash()
+    },
     merchants: () => MERCHANTS,
     plans: () => PLANS,
     plan: (id) => PLANS.find((p) => p.id === id),

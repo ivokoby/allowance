@@ -4,6 +4,7 @@ declare const __CARDANO_NETWORK__: string
 
 interface ImportMetaEnv {
   readonly VITE_BLOCKFROST_PROJECT_ID?: string
+  readonly VITE_ALLOWANCE_MODE?: string
 }
 
 declare module '*.vue' {

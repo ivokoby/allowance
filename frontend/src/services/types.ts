@@ -52,6 +52,10 @@ export interface Subscription {
   state: PeriodState
   charges: Charge[]
   status: 'active' | 'cancelled'
+  /** Payment key hash of the subscriber (the wallet's admin). */
+  admin?: string
+  /** Hash of a transaction this browser submitted that the chain index may not show yet. */
+  pending?: string
 }
 
 export interface CancelResult {
@@ -62,17 +66,27 @@ export interface CancelResult {
 
 /**
  * Everything the screens need from the chain. The demo implementation keeps
- * state in the browser; the on-chain one will build transactions with the
- * off-chain builders and sign them through the CIP-30 wallet module.
+ * state in the browser; the on-chain one (chain.ts) builds transactions with
+ * the Allowance SDK and signs them through the connected CIP-30 wallet.
  */
 export interface AllowanceService {
   readonly mode: 'demo' | 'chain'
+  /** Refundable ADA a new subscription locks: the wallet UTxO + the three rules' registration deposits. */
+  readonly lockedLovelace: bigint
+  /** State of the last read of the chain (always idle in the demo). */
+  readonly sync: { loading: boolean; error: string; updatedAt: number }
+  refresh(): Promise<void>
   merchants(): Merchant[]
   plans(): Plan[]
   plan(id: string): Plan | undefined
+  /** Every subscription to the merchants (what a merchant sees). */
   subscriptions(): Subscription[]
+  /** The connected wallet's own subscriptions. */
+  mine(): Subscription[]
   subscribe(planId: string, deposit: bigint): Promise<Subscription>
   topUp(subscriptionId: string, amount: bigint): Promise<void>
   charge(subscriptionId: string, amount: bigint): Promise<Charge>
   cancel(subscriptionId: string): Promise<CancelResult>
+  /** Mint test tUSD to the connected wallet (testnets only). Returns the tx hash. */
+  faucet(amount: bigint): Promise<string>
 }

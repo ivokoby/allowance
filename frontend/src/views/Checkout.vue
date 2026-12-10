@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Check, Minus, Plus, ShieldCheck } from 'lucide-vue-next'
 import { allowance } from '@/services'
-import { LOCKED_LOVELACE } from '@/services/demo'
 import { useWallet } from '@/wallet/useWallet'
 import WalletButton from '@/components/WalletButton.vue'
 import { ada, formatInterval, formatUnits } from '@/lib/format'
@@ -23,6 +22,26 @@ const deposit = computed(() => plan.value.price * BigInt(periods.value))
 const busy = ref(false)
 const error = ref('')
 const done = ref(false)
+
+// Test tUSD: anyone may mint it on a testnet, so a new wallet can try the flow.
+const tokenBalance = computed(() => {
+  const unit = plan.value.token.unit
+  return wallet.state.wallet?.assets.find((a) => a.unit === unit)?.quantity ?? 0n
+})
+const minting = ref(false)
+const minted = ref('')
+async function getTestTokens() {
+  minting.value = true
+  error.value = ''
+  try {
+    await allowance.faucet(100_000_000n)
+    minted.value = '100 tUSD are on their way to your wallet (about 20 seconds).'
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Could not mint test tokens'
+  } finally {
+    minting.value = false
+  }
+}
 
 async function subscribe() {
   busy.value = true
@@ -88,9 +107,15 @@ async function subscribe() {
 
           <dl class="totals">
             <div><dt>Deposit into your wallet</dt><dd>{{ formatUnits(deposit) }} {{ plan.token.symbol }}</dd></div>
-            <div><dt>Refundable ADA locked <span class="c-dim">(min UTxO + 2 rule deposits)</span></dt><dd>{{ ada(LOCKED_LOVELACE) }} tADA</dd></div>
+            <div><dt>Refundable ADA locked <span class="c-dim">(wallet + 3 rule deposits)</span></dt><dd>{{ ada(allowance.lockedLovelace) }} tADA</dd></div>
             <div><dt>Network fee</dt><dd class="c-dim">shown by your wallet</dd></div>
+            <div v-if="allowance.mode === 'chain' && wallet.connected.value"><dt>In your wallet</dt><dd>{{ formatUnits(tokenBalance) }} {{ plan.token.symbol }}</dd></div>
           </dl>
+
+          <div v-if="allowance.mode === 'chain' && wallet.connected.value && tokenBalance < deposit" class="faucet">
+            <button class="btn btn--line btn--sm" :disabled="minting" @click="getTestTokens">{{ minting ? 'Waiting for signature…' : 'Get 100 test tUSD' }}</button>
+            <small class="c-dim">{{ minted || 'Testnet only: anyone may mint tUSD.' }}</small>
+          </div>
 
           <div class="cta">
             <button v-if="wallet.connected.value" class="btn btn--solid btn--lg" :disabled="busy" @click="subscribe">
@@ -133,6 +158,7 @@ async function subscribe() {
 .totals div:first-child { border-top: 1px solid var(--line); }
 .totals dt { color: var(--g1); }
 .cta { display: flex; align-items: center; gap: 14px; }
+.faucet { display: flex; align-items: center; gap: 12px; }
 .done { display: grid; gap: 12px; justify-items: start; }
 @media (max-width: 860px) {
   .grid { grid-template-columns: 1fr; gap: 40px; }

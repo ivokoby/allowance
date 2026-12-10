@@ -10,8 +10,14 @@ just frontend                            # http://localhost:5173
 
 - **Network** comes from `CARDANO_NETWORK` in the repo-root `.env` (preprod by default).
 - **Blockfrost**: put your own project id in `frontend/.env` as `VITE_BLOCKFROST_PROJECT_ID`.
-  Left blank, the app falls back to Koios' public endpoint. Note that a Vite `VITE_*`
+  Left blank, the app uses Koios' public endpoint. Note that a Vite `VITE_*`
   value ends up in the browser bundle, so use a key that is only for this app.
+- **Koios** sends no CORS headers, so the app calls it on its own origin under
+  `/koios/`; the Vite dev and preview servers forward that path
+  (`vite.config.ts`). A hosted copy needs the same rewrite.
+- **Real or demo**: when `../deployments/<network>.json` exists (written by
+  `just deploy`), every action is a real transaction; otherwise, or with
+  `VITE_ALLOWANCE_MODE=demo`, the app simulates them in the browser.
 - **Blueprint**: the Transparency page reads `../blueprint/plutus.json` when it exists
   (after `just build`) and shows a hint otherwise.
 
@@ -19,15 +25,11 @@ just frontend                            # http://localhost:5173
 
 | Path | What |
 |---|---|
-| `src/wallet/` | CIP-30 browser-wallet connection (raw `window.cardano`, no MeshJS). The only module that talks to the wallet. |
-| `src/chain/` | Lazy loading of `@meshsdk/core` + `@contracts-library/meshjs` (~6 MB with WASM, only fetched when needed) and blueprint reading. |
-| `src/services/` | `AllowanceService` interface used by every screen. `demo.ts` simulates the same limits the validators enforce, in the browser. |
-| `src/lib/period.ts` | Period arithmetic mirroring `token_period_limit` (periods anchored at the subscription start). |
+| `src/wallet/` | CIP-30 browser-wallet connection (raw `window.cardano`). The only module that talks to the wallet; its enabled API is the payer and signer of every transaction. |
+| `src/chain/` | Lazy loading of the transaction libraries (~6 MB with WASM, only fetched when needed), the chain provider, the deployment file and blueprint reading. |
+| `src/services/` | `AllowanceService` interface used by every screen. `chain.ts` builds real transactions with the Allowance SDK (`allowance-off-chain`, the off-chain component installed as a package); `demo.ts` simulates the same limits in the browser. |
+| `src/lib/period.ts` | Period arithmetic mirroring `token_period_limit` (periods anchored at the subscription start), for display. |
 | `src/views/` | Screens. |
-
-The demo service is a stand-in while the off-chain transaction builders are
-written; swapping it for the on-chain implementation is a one-line change in
-`src/services/index.ts`.
 
 ## Commands
 

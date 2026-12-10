@@ -49,14 +49,14 @@ status: build-on-chain
 
 # --- Frontend (Vue 3 + Vite) ---
 # Runs the web app on http://localhost:5173 (installs dependencies on first run).
-frontend:
+frontend: build-off-chain
     @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile dev
 
-build-frontend:
+build-frontend: build-off-chain
     @just -f frontend/Justfile build
 
-test-frontend:
+test-frontend: build-off-chain
     @just -f frontend/Justfile test
 
 # --- Aggregate tasks ---
