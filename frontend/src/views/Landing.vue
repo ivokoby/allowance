@@ -36,7 +36,7 @@ const steps = [
   <section id="flow" class="sec">
     <div class="wrap">
       <p class="label"><ScrambleText text="How it works" :stagger="35" /></p>
-      <h2 class="h-lg">Your money stays with you.</h2>
+      <h2 class="h-lg">One wallet. <span class="muted">Many allowances.</span></h2>
       <div class="flow-wrap" v-reveal><FlowDiagram /></div>
       <ol class="steps">
         <li v-for="(s, i) in steps" :key="s.n" v-reveal="i * 90" class="step">
@@ -60,7 +60,7 @@ const steps = [
               <Bot v-if="p.persona === 'agent'" :size="14" :stroke-width="1.5" class="c-dim" />
               {{ p.title }}
             </span>
-            <span class="plan__price">{{ formatUnits(p.price) }} <small>{{ p.token.symbol }} / {{ formatInterval(p.interval) }}</small></span>
+            <span class="plan__price"><span class="amt">{{ formatUnits(p.price) }} {{ p.token.symbol }}</span> <small>/ {{ formatInterval(p.interval) }}</small></span>
             <ArrowRight :size="16" :stroke-width="1.5" class="plan__go" />
           </RouterLink>
         </li>
@@ -106,7 +106,7 @@ const steps = [
   .hero__waves { opacity: .5; }
   .sec { padding: 80px 0; }
   .flow-wrap { overflow-x: auto; margin: 0 calc(var(--gutter) * -1); padding: 8px var(--gutter) 40px; }
-  .flow-wrap :deep(.flow) { min-width: 720px; }
+  .flow-wrap :deep(.flow) { min-width: 940px; }
   .steps { grid-template-columns: 1fr; }
   .step + .step { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); margin-top: 18px; }
   .plan { grid-template-columns: 1fr auto; gap: 6px 16px; }

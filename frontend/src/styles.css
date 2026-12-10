@@ -17,6 +17,7 @@
 
   /* Accents — one meaning each, everywhere */
   --c-token: #22c55e;    /* stablecoin balance / money in */
+  --c-mint: #86efac;     /* prices and amounts */
   --c-sub: #a855f7;      /* the subscriber (owner of the wallet) */
   --c-merchant: #3b82f6; /* the merchant (allowed to charge) */
   --c-rule: #2dd4bf;     /* on-chain rules / transparency */
@@ -61,6 +62,7 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
 .lede { font-size: 15px; line-height: 1.55; color: var(--g1); max-width: 560px; text-wrap: pretty; }
 .c-muted { color: var(--g1); }
 .c-dim { color: var(--g2); }
+.amt { color: var(--c-mint); }
 
 /* Buttons: 4px rectangles, never pills */
 .btn {

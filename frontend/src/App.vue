@@ -19,7 +19,7 @@ const home = computed(() => route.name === 'home')
 <template>
   <header class="nav" :class="{ 'nav--home': home }">
     <div class="wrap nav__in">
-      <RouterLink to="/" aria-label="Allowance, home"><BrandMark :px="4" /></RouterLink>
+      <RouterLink to="/" aria-label="Allowance, home"><BrandMark :px="5" /></RouterLink>
       <nav class="nav__links" aria-label="Main">
         <RouterLink v-for="n in nav" :key="n.to" :to="n.to" class="nav__link" :class="{ on: isOn(n.to) }" :style="{ '--accent': n.color }">
           {{ n.label }}

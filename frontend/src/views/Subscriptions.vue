@@ -114,7 +114,7 @@ async function cancel(s: Subscription) {
               <span class="tagline"><i class="sq" :style="{ background: v.merchant.color }" />{{ v.merchant.name }}</span>
               <h2 class="h-md">{{ v.plan.title }}</h2>
             </div>
-            <span class="price">{{ formatUnits(v.plan.price) }} <small>tUSD / {{ formatInterval(v.plan.interval) }}</small></span>
+            <span class="price"><span class="amt">{{ formatUnits(v.plan.price) }} tUSD</span> <small>/ {{ formatInterval(v.plan.interval) }}</small></span>
           </div>
 
           <template v-if="s.status === 'active'">

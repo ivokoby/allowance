@@ -55,14 +55,14 @@ async function subscribe() {
         <p class="c-muted">{{ plan.blurb }}</p>
 
         <div class="price">
-          <span class="price__num">{{ formatUnits(plan.price) }}</span>
-          <span class="c-dim">{{ plan.token.symbol }} every {{ formatInterval(plan.interval) }}</span>
+          <span class="price__num amt">{{ formatUnits(plan.price) }}</span>
+          <span class="c-dim"><span class="amt">{{ plan.token.symbol }}</span> / {{ formatInterval(plan.interval) }}</span>
         </div>
 
         <div class="sentence">
           <ShieldCheck :size="16" :stroke-width="1.5" style="color: var(--c-rule)" />
           <p>
-            <b>{{ merchant.name }}</b> can charge you up to <b>{{ formatUnits(plan.price) }} {{ plan.token.symbol }}</b> every
+            <b>{{ merchant.name }}</b> can charge you up to <b class="amt">{{ formatUnits(plan.price) }} {{ plan.token.symbol }}</b> /
             <b>{{ formatInterval(plan.interval) }}</b>, starting today, and only to its own address. <span class="c-dim">Nothing more.</span>
           </p>
         </div>

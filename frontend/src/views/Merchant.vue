@@ -93,7 +93,7 @@ async function chargeAll() {
         <tbody>
           <tr v-for="r in rows" :key="r.s.id">
             <td class="mono c-muted">{{ shortHash(r.s.walletAddress, 14, 6) }}</td>
-            <td>{{ r.plan.title }} <span class="c-dim">· {{ formatUnits(r.plan.price) }} / {{ formatInterval(r.plan.interval) }}</span></td>
+            <td>{{ r.plan.title }} <span class="c-dim">· <span class="amt">{{ formatUnits(r.plan.price) }} tUSD</span> / {{ formatInterval(r.plan.interval) }}</span></td>
             <td class="num">{{ formatUnits(r.s.balance) }}</td>
             <td class="num" :style="{ color: r.chargeable > 0n ? 'var(--c-queue)' : 'var(--g2)' }">{{ formatUnits(r.chargeable) }}</td>
             <td class="c-dim">{{ formatIn(r.nextIn) }}</td>

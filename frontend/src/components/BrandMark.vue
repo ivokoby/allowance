@@ -1,31 +1,14 @@
 <script setup lang="ts">
-/**
- * Allowance mark: a pixel "A" whose crossbar runs the full width — the limit.
- * Cells shimmer softly in green.
- */
+/** Allowance mark: a 4×4 ring of pixels with a light running around it, non-stop. */
 import PixelIcon from './PixelIcon.vue'
-import type { PixelMotion } from '@/lib/pixel'
+import { GLYPHS } from '@/lib/pixel'
 
-withDefaults(defineProps<{ px?: number; label?: boolean; motion?: PixelMotion }>(), {
-  px: 4,
-  label: true,
-  motion: 'shimmer',
-})
-
-const MARK = [
-  '0023200',
-  '0030300',
-  '0220220',
-  '0300030',
-  '3333333',
-  '2000002',
-  '3100013',
-]
+withDefaults(defineProps<{ px?: number; label?: boolean }>(), { px: 5, label: true })
 </script>
 
 <template>
   <span class="brand">
-    <PixelIcon :pattern="MARK" :px="px" :motion="motion" color="#22c55e" />
+    <PixelIcon :pattern="GLYPHS.mark" :px="px" :gap="Math.max(1, Math.round(px / 4))" motion="orbit" :speed="0.55" color="#22c55e" />
     <span v-if="label" class="brand__name">Allowance</span>
   </span>
 </template>
