@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandMark from './BrandMark.vue'
 /**
  * Subscribers' wallets → the rules → merchants. Dotted curves with small
  * payments travelling along them. Left: who deposits; right: who may charge,
@@ -30,19 +31,10 @@ const curve = (x1: number, y1: number, x2: number, y2: number) => {
 const inPaths = left.map((n, i) => curve(n.x + 24, n.y, HUB.x - HUB.size / 2, HUB.y - 36 + i * 24))
 const outPaths = right.map((n, i) => curve(HUB.x + HUB.size / 2, HUB.y - 36 + i * 24, n.x - 24, n.y))
 
-// Hub mark: the brand coin-with-bar, drawn big.
-const MARK = [
-  [0, 0, 1, 1, 1, 0, 0],
-  [0, 1, 0, 0, 0, 1, 0],
-  [1, 0, 0, 0, 0, 0, 1],
-  [2, 2, 2, 2, 2, 2, 2],
-  [1, 0, 0, 0, 0, 0, 1],
-  [0, 1, 0, 0, 0, 1, 0],
-  [0, 0, 1, 1, 1, 0, 0],
-]
-const PX = 8
-const markCells = MARK.flatMap((row, y) => row.map((v, x) => ({ x, y, v })).filter((c) => c.v))
-const markOrigin = { x: HUB.x - (7 * PX + 6 * 3) / 2, y: HUB.y - (7 * PX + 6 * 3) / 2 }
+// Hub mark: the animated brand meter, drawn big.
+const MARK_PX = 9
+const MARK_GAP = 3
+const MARK_SIZE = 7 * MARK_PX + 6 * MARK_GAP
 </script>
 
 <template>
@@ -73,18 +65,9 @@ const markOrigin = { x: HUB.x - (7 * PX + 6 * 3) / 2, y: HUB.y - (7 * PX + 6 * 3
     <!-- hub -->
     <rect :x="HUB.x - HUB.size / 2" :y="HUB.y - HUB.size / 2" :width="HUB.size" :height="HUB.size" rx="14" class="hub" />
     <rect :x="HUB.x - HUB.size / 2 + 14" :y="HUB.y - HUB.size / 2 + 14" :width="HUB.size - 28" :height="HUB.size - 28" rx="8" class="hub__in" />
-    <g shape-rendering="crispEdges">
-      <rect
-        v-for="(c, i) in markCells"
-        :key="i"
-        :x="markOrigin.x + c.x * (PX + 3)"
-        :y="markOrigin.y + c.y * (PX + 3)"
-        :width="PX"
-        :height="PX"
-        :class="c.v === 2 ? 'mark-bar' : 'mark-coin'"
-        :style="{ animationDelay: `${c.x * 90}ms` }"
-      />
-    </g>
+    <foreignObject :x="HUB.x - MARK_SIZE / 2" :y="HUB.y - MARK_SIZE / 2" :width="MARK_SIZE" :height="MARK_SIZE">
+      <BrandMark :px="MARK_PX" :gap="MARK_GAP" :label="false" />
+    </foreignObject>
     <text :x="HUB.x" :y="HUB.y + HUB.size / 2 + 22" class="cap" text-anchor="middle">token_period_limit · allow list</text>
 
     <!-- left nodes -->
@@ -116,9 +99,6 @@ const markOrigin = { x: HUB.x - (7 * PX + 6 * 3) / 2, y: HUB.y - (7 * PX + 6 * 3
 .dash.denied { stroke: rgba(239, 68, 68, 0.35); }
 .hub { fill: #0b120d; stroke: rgba(34, 197, 94, 0.25); }
 .hub__in { fill: #0f1f14; }
-.mark-coin { fill: #fafafa; }
-.mark-bar { fill: #22c55e; animation: pulse 2.4s ease-in-out infinite; }
-@keyframes pulse { 50% { fill: #86efac; } }
 .cap { fill: var(--g2); font-family: var(--mono); font-size: 11px; }
 .node { fill: #0c0c0c; stroke: rgba(255, 255, 255, 0.14); }
 .node__t { font-size: 13px; font-weight: 500; }
@@ -129,6 +109,5 @@ const markOrigin = { x: HUB.x - (7 * PX + 6 * 3) / 2, y: HUB.y - (7 * PX + 6 * 3
 .denied .node { stroke: rgba(239, 68, 68, 0.35); }
 @media (prefers-reduced-motion: reduce) {
   .moving { display: none; }
-  .mark-bar { animation: none; }
-}
+  }
 </style>
