@@ -64,7 +64,7 @@ const more = [
   { try: 'Fake the date to charge early', stop: 'the network only accepts a transaction inside its validity window, and the rule requires that window to fit in one period' },
   { try: 'Change the limits, or another allowance, while charging', stop: 'a charge may only change its own row’s counters; everything else must come back identical' },
   { try: 'Drain or close someone’s wallet', stop: 'only the owner’s key can withdraw, change allowances or close' },
-  { try: 'Stuff a wallet with junk tokens to lock it', stop: 'a deposit may only add the tokens the wallet already holds' },
+  { try: 'Stuff a wallet with junk tokens to lock it', stop: 'a deposit by someone else may only add ADA or a token one of the allowances is in' },
 ]
 
 const limits = [
