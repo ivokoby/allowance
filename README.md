@@ -10,7 +10,7 @@ Card subscriptions work because the merchant can pull money; crypto wallets
 only push. Allowance adds the "pull" without giving anyone custody: the limit
 is enforced by the chain, not by the merchant's goodwill.
 
-**Live app (preprod):** https://allowance.coords-residency.workers.dev
+**Live app (preprod):** https://allowance-cardano.pages.dev
 
 ## Team
 
@@ -123,9 +123,9 @@ collateral UTxO set in the wallet.
 
 Every action is a real preprod transaction built in the browser with the
 Allowance SDK. Koios' public API sends no CORS headers, so the app calls it on
-its own origin under `/koios/`, which the dev server forwards. Hosted, a
-small Cloudflare Worker serves the built app and does the same
-(`frontend/worker/index.js`, `just -f frontend/Justfile deploy`). With no deployment file for the network (or
+its own origin under `/koios/`, which the dev server forwards. Hosted on
+Cloudflare Pages, a small function does the same
+(`frontend/functions/koios/`, `just -f frontend/Justfile deploy`). With no deployment file for the network (or
 `VITE_ALLOWANCE_MODE=demo`), the app runs on simulated data instead.
 
 ## Merchant command line

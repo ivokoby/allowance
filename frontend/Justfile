@@ -18,14 +18,15 @@ build: install
 test: install
     npm test
 
-# Run the production build locally the way Cloudflare serves it (http://localhost:8787)
-preview-worker: build
-    npx --yes wrangler@4 dev
+# Run the production build locally the way Cloudflare Pages serves it (http://localhost:8788)
+preview-pages: build
+    npx --yes wrangler@4 pages dev dist
 
-# Publish to Cloudflare Workers (run `npx wrangler login` once first).
-# wrangler.jsonc serves dist/ and forwards /koios/* to Koios.
+# Publish to Cloudflare Pages (run `npx wrangler login` once first). Pages
+# serves dist/ (index.html for app routes) and functions/koios forwards
+# /koios/* to Koios.
 deploy: build
-    npx --yes wrangler@4 deploy
+    npx --yes wrangler@4 pages deploy dist --project-name allowance-cardano --branch main --commit-dirty=true
 
 clean:
     rm -rf dist
