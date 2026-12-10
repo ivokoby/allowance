@@ -1,9 +1,10 @@
-// Derive every script of a subscription from its plan and reference. The
-// derivation is deterministic: the same inputs always give the same wallet
-// address and script hashes, which is how anyone can check a subscription.
+// Derive every script of a merchant and of an account from their references.
+// The derivation is deterministic: the same inputs always give the same
+// addresses and script hashes, which is how anyone can check an account.
 
 import {
   applyParamsToScript,
+  mConStr0,
   mConStr1,
   type NativeScript,
   type PlutusScript,
@@ -11,31 +12,33 @@ import {
   resolveNativeScriptHash,
   resolveScriptHash,
   serializeAddressObj,
+  serializeNativeScript,
+  serializePlutusScript,
   stringToHex,
 } from "@meshsdk/core";
 import {
   assetDepositAllowListScript,
-  fullRecipientAllowListScript,
   SETTINGS_TOKEN_NAME,
   type SettingsParams,
   settingsScript,
   settingsScriptAddress,
-  smartWalletScript,
-  smartWalletScriptAddress,
 } from "@contracts-library/meshjs";
 
-import { type Blueprint, tokenPeriodLimitCode } from "./blueprint.js";
+import { accountCode, allowancesCode, type Blueprint } from "./blueprint.js";
 import { AllowanceError } from "./errors.js";
-import type { MerchantRef, OutRef, Plan, SubscriptionRef, TokenRef } from "./types.js";
+import type { AccountRef, MerchantRef, NewAllowance, OutRef, Plan, TokenRef } from "./types.js";
 
-/** Asset name of every subscription wallet's NFT: "allowance". */
+/** Asset name of every account's NFT: "allowance". */
 export const WALLET_TOKEN_NAME = stringToHex("allowance");
-
-/** Lovelace each subscription wallet keeps (refunded on cancel). See spec: the datum grows on the first charge. */
-export const WALLET_LOVELACE = 3_000_000n;
 
 /** Delay (ms) between proposing and applying a change to a merchant's Settings. */
 export const SETTINGS_APPLY_DELAY = 0;
+
+/** Most rows an account's table may hold (`max_allowances` on chain). */
+export const MAX_ALLOWANCES = 16;
+
+/** Longest label of a row, in bytes (`max_label_length` on chain). */
+export const MAX_LABEL_BYTES = 32;
 
 /** `policyId + assetName`, the unit MeshJS uses for a token. */
 export const unitOf = (token: TokenRef): string => token.policyId + token.assetName;
@@ -58,6 +61,64 @@ export function testToken(): TokenRef {
   return { policyId: resolveNativeScriptHash(TEST_TOKEN_SCRIPT), assetName: TEST_TOKEN_NAME };
 }
 
+// ------------------------------------------------------------ validation
+
+const HEX56 = /^[0-9a-f]{56}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX = /^([0-9a-f]{2})*$/;
+
+function checkOutRef(ref: OutRef, what: string) {
+  if (!HEX64.test(ref.txHash) || !Number.isInteger(ref.outputIndex) || ref.outputIndex < 0) {
+    throw new AllowanceError("INVALID_INPUT", `${what} is not a valid UTxO reference`);
+  }
+}
+
+function checkToken(token: TokenRef) {
+  if (!HEX56.test(token.policyId)) throw new AllowanceError("INVALID_INPUT", "token policy id is not valid");
+  if (!HEX.test(token.assetName) || token.assetName.length > 64) {
+    throw new AllowanceError("INVALID_INPUT", "token asset name is not valid");
+  }
+}
+
+/** Reject plans the scripts would refuse anyway, with a clear message. */
+export function checkPlan(plan: Plan): void {
+  if (!HEX56.test(plan.merchant.keyHash)) throw new AllowanceError("INVALID_INPUT", "merchant key hash is not valid");
+  checkOutRef(plan.merchant.settingsSeed, "merchant settings seed");
+  checkToken(plan.token);
+  if (!(plan.price > 0n)) throw new AllowanceError("INVALID_INPUT", "price must be positive");
+  if (!(Number.isSafeInteger(plan.interval) && plan.interval > 0)) {
+    throw new AllowanceError("INVALID_INPUT", "interval must be a positive number of ms");
+  }
+  const bytes = new TextEncoder().encode(plan.id).length;
+  if (bytes === 0 || bytes > MAX_LABEL_BYTES) {
+    throw new AllowanceError("INVALID_INPUT", `plan id must be 1 to ${MAX_LABEL_BYTES} bytes`);
+  }
+}
+
+export function checkAccountRef(ref: AccountRef): void {
+  checkOutRef(ref.seed, "account seed");
+  if (!HEX56.test(ref.owner)) throw new AllowanceError("INVALID_INPUT", "owner key hash is not valid");
+  checkToken(ref.token);
+}
+
+/** Reject a row the rule would refuse, with a clear message. */
+export function checkNewAllowance(row: NewAllowance): void {
+  const bytes = new TextEncoder().encode(row.label).length;
+  if (bytes === 0 || bytes > MAX_LABEL_BYTES) {
+    throw new AllowanceError("INVALID_INPUT", `a label must be 1 to ${MAX_LABEL_BYTES} bytes`);
+  }
+  const who = row.spender.kind === "key" ? row.spender.hash : row.spender.settingsPolicy;
+  if (!HEX56.test(who)) throw new AllowanceError("INVALID_INPUT", "the spender is not a valid key or policy hash");
+  checkToken(row.token);
+  if (!(row.maxSpend > 0n)) throw new AllowanceError("INVALID_INPUT", "the budget per period must be positive");
+  if (!(Number.isSafeInteger(row.interval) && row.interval > 0)) {
+    throw new AllowanceError("INVALID_INPUT", "interval must be a positive number of ms");
+  }
+  if (row.anchor !== undefined && !(Number.isSafeInteger(row.anchor) && row.anchor >= 0)) {
+    throw new AllowanceError("INVALID_INPUT", "the start is not valid");
+  }
+}
+
 // -------------------------------------------------------------- merchant
 
 /** The contracts-library parameters of a merchant's Settings instance. */
@@ -74,28 +135,35 @@ export function merchantSettingsParams(merchant: Pick<MerchantRef, "keyHash" | "
 
 export interface MerchantScripts {
   settingsScript: PlutusScript;
-  /** Policy of the Settings NFT; a parameter of every subscriber wallet. */
+  /** Policy of the Settings NFT: what a subscription row names as its spender. */
   settingsPolicy: string;
   settingsAddress: string;
   /** Unit of the Settings NFT (policy + "settings"). */
   settingsUnit: string;
-  /** Where subscriptions leave their notices: the merchant key's enterprise address. */
+  /** Where accounts leave their notices: the admin key's enterprise address. */
   noticeAddress: string;
 }
+
+const merchantCache = new Map<string, MerchantScripts>();
 
 export function deriveMerchant(
   merchant: Pick<MerchantRef, "keyHash" | "settingsSeed">,
   networkId: number,
 ): MerchantScripts {
+  const key = `${merchant.keyHash}|${merchant.settingsSeed.txHash}#${merchant.settingsSeed.outputIndex}|${networkId}`;
+  const cached = merchantCache.get(key);
+  if (cached) return cached;
   const script = settingsScript(merchantSettingsParams(merchant));
   const policy = resolveScriptHash(script.code, script.version);
-  return {
+  const derived: MerchantScripts = {
     settingsScript: script,
     settingsPolicy: policy,
     settingsAddress: settingsScriptAddress(script, networkId),
     settingsUnit: policy + SETTINGS_TOKEN_NAME,
     noticeAddress: noticeAddressOf(merchant.keyHash, networkId),
   };
+  merchantCache.set(key, derived);
+  return derived;
 }
 
 /** The enterprise address (no stake part) of a payment key. */
@@ -103,120 +171,98 @@ export function noticeAddressOf(keyHash: string, networkId: number): string {
   return serializeAddressObj(pubKeyAddress(keyHash), networkId);
 }
 
-// ---------------------------------------------------------- subscription
+/** The row a subscription to `plan` adds to an account's table. */
+export function planAllowance(plan: Plan, networkId: number): NewAllowance {
+  checkPlan(plan);
+  return {
+    label: plan.id,
+    spender: { kind: "members", settingsPolicy: deriveMerchant(plan.merchant, networkId).settingsPolicy },
+    recipient: plan.merchant.address,
+    token: plan.token,
+    maxSpend: plan.price,
+    interval: plan.interval,
+  };
+}
 
-export interface SubscriptionScripts extends MerchantScripts {
-  walletScript: PlutusScript;
-  walletHash: string;
-  walletAddress: string;
-  /** Unit of the wallet NFT. */
+// --------------------------------------------------------------- account
+
+export interface AccountScripts {
+  /** The account validator (spend and mint), a fork of the reference smart wallet. */
+  accountScript: PlutusScript;
+  accountHash: string;
+  accountAddress: string;
+  /** Unit of the account's NFT. */
   nftUnit: string;
-  /** Our rule: at most `price` per period. */
-  limitScript: PlutusScript;
-  limitHash: string;
-  /** contracts-library: payouts only to the merchant's address. */
-  allowScript: PlutusScript;
-  allowHash: string;
-  /** contracts-library: only the plan's token (and ADA) may be deposited. */
+  /** Our rule: the table of allowances. */
+  rulesScript: PlutusScript;
+  rulesHash: string;
+  /** contracts-library: only the account's token (and ADA) may be deposited. */
   depositScript: PlutusScript;
   depositHash: string;
-  /** Unit of the plan's token. */
+  /** Unit of the account's token. */
   tokenUnit: string;
+  /** Where the owner's account pointers live: a native script only the owner can spend. */
+  pointerScript: NativeScript;
+  pointerAddress: string;
 }
 
-const HEX56 = /^[0-9a-f]{56}$/;
-const HEX64 = /^[0-9a-f]{64}$/;
-
-function checkOutRef(ref: OutRef, what: string) {
-  if (!HEX64.test(ref.txHash) || !Number.isInteger(ref.outputIndex) || ref.outputIndex < 0) {
-    throw new AllowanceError("INVALID_INPUT", `${what} is not a valid UTxO reference`);
-  }
+/** The native script behind an owner's pointer address. */
+export function pointerScriptOf(owner: string): NativeScript {
+  return { type: "sig", keyHash: owner };
 }
 
-/** Reject plans and references the scripts would refuse anyway, with a clear message. */
-export function checkPlan(plan: Plan): void {
-  if (!HEX56.test(plan.merchant.keyHash)) throw new AllowanceError("INVALID_INPUT", "merchant key hash is not valid");
-  checkOutRef(plan.merchant.settingsSeed, "merchant settings seed");
-  if (!HEX56.test(plan.token.policyId)) throw new AllowanceError("INVALID_INPUT", "token policy id is not valid");
-  if (!(plan.price > 0n)) throw new AllowanceError("INVALID_INPUT", "price must be positive");
-  if (!(Number.isSafeInteger(plan.interval) && plan.interval > 0)) {
-    throw new AllowanceError("INVALID_INPUT", "interval must be a positive number of ms");
-  }
-  if (new TextEncoder().encode(plan.id).length > 32 || plan.id.length === 0) {
-    throw new AllowanceError("INVALID_INPUT", "plan id must be 1 to 32 bytes");
-  }
+/** Where `owner`'s account pointers live. */
+export function pointerAddressOf(owner: string, networkId: number): string {
+  return serializeNativeScript(pointerScriptOf(owner), undefined, networkId).address;
 }
 
-export function checkRef(ref: SubscriptionRef): void {
-  checkOutRef(ref.seed, "subscription seed");
-  if (!HEX56.test(ref.admin)) throw new AllowanceError("INVALID_INPUT", "subscriber key hash is not valid");
-  if (!(Number.isSafeInteger(ref.anchor) && ref.anchor >= 0)) {
-    throw new AllowanceError("INVALID_INPUT", "subscription start is not valid");
+const accountCache = new Map<string, AccountScripts>();
+
+/** Every script, hash and address of one account. */
+export function deriveAccount(ref: AccountRef, networkId: number, blueprint?: Blueprint): AccountScripts {
+  checkAccountRef(ref);
+  const key = `${ref.seed.txHash}#${ref.seed.outputIndex}|${ref.owner}|${unitOf(ref.token)}|${networkId}`;
+  if (!blueprint) {
+    const cached = accountCache.get(key);
+    if (cached) return cached;
   }
-}
+  const owner = mConStr0([ref.owner]); // Credential.VerificationKey
 
-/** Every script, hash and address of one subscription. */
-export function deriveSubscription(
-  plan: Plan,
-  ref: SubscriptionRef,
-  networkId: number,
-  blueprint?: Blueprint,
-): SubscriptionScripts {
-  checkPlan(plan);
-  checkRef(ref);
-  const merchant = deriveMerchant(plan.merchant, networkId);
-
-  const walletScript = smartWalletScript({
-    seedUtxo: ref.seed,
-    settingsPolicy: merchant.settingsPolicy,
-    settingsTokenName: SETTINGS_TOKEN_NAME,
-    walletTokenName: WALLET_TOKEN_NAME,
-    admin: { kind: "key", hash: ref.admin },
-  });
-  const walletHash = resolveScriptHash(walletScript.code, walletScript.version);
-  const wallet = { kind: "script", hash: walletHash } as const;
-
-  // token_period_limit(wallet, wallet_token_name, policy_id, asset_name,
-  //                    interval, max_spend, anchor)
-  const limitScript: PlutusScript = {
+  // account(seed_utxo, wallet_token_name, admin)
+  const accountScript: PlutusScript = {
     code: applyParamsToScript(
-      tokenPeriodLimitCode(blueprint),
-      [
-        mConStr1([walletHash]),
-        WALLET_TOKEN_NAME,
-        plan.token.policyId,
-        plan.token.assetName,
-        plan.interval,
-        plan.price,
-        ref.anchor,
-      ],
+      accountCode(blueprint),
+      [mConStr0([ref.seed.txHash, ref.seed.outputIndex]), WALLET_TOKEN_NAME, owner],
       "Mesh",
     ),
     version: "V3",
   };
-  const allowScript = fullRecipientAllowListScript({
-    wallet,
-    walletTokenName: WALLET_TOKEN_NAME,
-    allowed: [plan.merchant.address],
-  });
+  const accountHash = resolveScriptHash(accountScript.code, "V3");
+
+  // allowances(wallet, wallet_token_name, owner)
+  const rulesScript: PlutusScript = {
+    code: applyParamsToScript(allowancesCode(blueprint), [mConStr1([accountHash]), WALLET_TOKEN_NAME, owner], "Mesh"),
+    version: "V3",
+  };
   const depositScript = assetDepositAllowListScript({
-    wallet,
+    wallet: { kind: "script", hash: accountHash },
     walletTokenName: WALLET_TOKEN_NAME,
-    allowed: [[plan.token.policyId, [plan.token.assetName]]],
+    allowed: [[ref.token.policyId, [ref.token.assetName]]],
   });
 
-  return {
-    ...merchant,
-    walletScript,
-    walletHash,
-    walletAddress: smartWalletScriptAddress(walletScript, networkId),
-    nftUnit: walletHash + WALLET_TOKEN_NAME,
-    limitScript,
-    limitHash: resolveScriptHash(limitScript.code, "V3"),
-    allowScript,
-    allowHash: resolveScriptHash(allowScript.code, allowScript.version),
+  const derived: AccountScripts = {
+    accountScript,
+    accountHash,
+    accountAddress: serializePlutusScript(accountScript, undefined, networkId).address,
+    nftUnit: accountHash + WALLET_TOKEN_NAME,
+    rulesScript,
+    rulesHash: resolveScriptHash(rulesScript.code, "V3"),
     depositScript,
     depositHash: resolveScriptHash(depositScript.code, depositScript.version),
-    tokenUnit: unitOf(plan.token),
+    tokenUnit: unitOf(ref.token),
+    pointerScript: pointerScriptOf(ref.owner),
+    pointerAddress: pointerAddressOf(ref.owner, networkId),
   };
+  if (!blueprint) accountCache.set(key, derived);
+  return derived;
 }

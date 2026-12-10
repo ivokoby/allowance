@@ -1,20 +1,23 @@
 // The collector: the merchant's backend that charges subscriptions when they
 // are due. Cardano scripts never run by themselves, so someone has to submit
-// each charge; the collector does it with the merchant's key, which can only
-// charge within each subscription's rules and only to the merchant's address.
+// each charge. The collector does it with one of the merchant's charging keys:
+// a hot key that can only charge within each subscription's budget, and only
+// to the merchant's payout address. If it leaks, the merchant replaces it in
+// its Settings and nothing else changes.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import type { IFetcher } from "@meshsdk/core";
 
-import { AllowanceError } from "./allowance/errors.js";
+import { chargeStatus, merchantSubscriptions, subscriptionKey } from "./allowance/accounts.js";
 import { awaitTx, chainTime } from "./allowance/chain.js";
-import { chargeStatus, listNotices, verifySubscription } from "./allowance/subscriptions.js";
+import { accountKey } from "./allowance/codec.js";
+import { AllowanceError } from "./allowance/errors.js";
 import { charge, type TxContext } from "./allowance/transactions.js";
-import type { Plan, SubscriptionRef } from "./allowance/types.js";
+import type { Plan } from "./allowance/types.js";
 
 export interface CollectorRecord {
-  /** Last result per subscription (keyed by seed `txHash#index`). */
+  /** Last result per subscription (keyed by `seed/plan@start`). */
   subscriptions: Record<
     string,
     { planId: string; status: string; lastCharge?: { txHash: string; at: number; amount: string }; note?: string }
@@ -31,63 +34,56 @@ export interface CollectorOptions {
   log?: (line: string) => void;
 }
 
-const keyOf = (ref: SubscriptionRef) => `${ref.seed.txHash}#${ref.seed.outputIndex}`;
-
 function loadRecord(path?: string): CollectorRecord {
   if (path && existsSync(path)) return JSON.parse(readFileSync(path, "utf-8")) as CollectorRecord;
   return { subscriptions: {} };
 }
 
 /**
- * One pass: read the notices of every plan, verify each subscription, and
- * charge the ones that are due, one at a time (each charge waits for its
- * confirmation, so the next one never reuses the merchant's spent UTxOs).
+ * One pass: read the accounts that left a notice, verify each, and charge the
+ * subscriptions that are due, one at a time (each charge waits for its
+ * confirmation, so the next one never reuses spent UTxOs: neither the
+ * collector's own nor an account's, when it holds two due subscriptions).
  * Errors are logged and the pass goes on with the next subscription.
  */
 export async function collectOnce(options: CollectorOptions): Promise<{ charged: number; checked: number }> {
   const { ctx, fetcher, networkId, plans, statePath } = options;
   const log = options.log ?? ((line: string) => console.log(line));
   const record = loadRecord(statePath);
-  const byId = new Map(plans.map((p) => [p.id, p]));
-  const merchant = plans[0]?.merchant;
-  if (!merchant) return { charged: 0, checked: 0 };
 
   let charged = 0;
   let checked = 0;
-  const notices = await listNotices(fetcher, merchant, networkId, { planIds: [...byId.keys()] });
-  for (const { ref } of notices) {
-    const plan = byId.get(ref.planId)!;
-    const key = keyOf(ref);
-    const entry = (record.subscriptions[key] ??= { planId: ref.planId, status: "new" });
-    if (entry.status === "closed" || entry.status === "rules-modified") continue;
+  const { subscriptions } = await merchantSubscriptions(fetcher, plans, networkId);
+  // An account changes with every charge: remember which ones this pass touched.
+  const touched = new Set<string>();
+  for (const subscription of subscriptions) {
+    const { plan, account, row } = subscription;
+    const key = subscriptionKey(subscription);
+    const short = `${key.slice(0, 10)}… ${plan.id}`;
+    const entry = (record.subscriptions[key] ??= { planId: plan.id, status: "new" });
     checked++;
     try {
-      const verified = await verifySubscription(fetcher, plan, ref, networkId);
-      if (!verified.ok) {
-        entry.status = verified.code === "WALLET_NOT_FOUND" ? "closed" : "rules-modified";
-        entry.note = verified.reason;
-        log(`· ${key.slice(0, 12)}… ${ref.planId}: ${verified.reason}; not charging it anymore`);
-        continue;
-      }
-      const status = chargeStatus(verified.view, await chainTime(fetcher));
+      const status = chargeStatus(row, account.balance, await chainTime(fetcher));
       if (!status.due) {
         entry.status = status.reason === "INSUFFICIENT_BALANCE" ? "payment-pending" : "active";
         continue;
       }
-      const result = await charge(ctx, plan, ref);
+      if (touched.has(accountKey(account.ref))) continue; // next pass, on the account's new UTxO
+      const result = await charge(ctx, plan, account.ref, { anchor: row.anchor });
       await result.built.sign();
       await result.built.submit();
-      await awaitTx(fetcher, result.built.txHash, { address: verified.view.scripts.walletAddress });
+      touched.add(accountKey(account.ref));
+      await awaitTx(fetcher, result.built.txHash, { address: account.scripts.accountAddress });
       charged++;
       entry.status = "active";
       entry.lastCharge = { txHash: result.built.txHash, at: Date.now(), amount: result.amount.toString() };
       delete entry.note;
-      log(`✓ charged ${result.amount} units to ${key.slice(0, 12)}… (${ref.planId}): tx ${result.built.txHash}`);
+      log(`✓ charged ${result.amount} units to ${short}: tx ${result.built.txHash}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       entry.note = message.slice(0, 300);
       if (error instanceof AllowanceError && (error.code === "NOT_DUE" || error.code === "WINDOW_TOO_SHORT")) continue;
-      log(`✗ ${key.slice(0, 12)}… (${ref.planId}): ${message}`);
+      log(`✗ ${short}: ${message}`);
     }
   }
   if (statePath) writeFileSync(statePath, `${JSON.stringify(record, null, 2)}\n`);

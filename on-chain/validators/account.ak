@@ -16,6 +16,10 @@
 ////    it is created; to change them the owner closes it and opens a new one.
 ////    Merchants can rely on the rules they verified, and the script is smaller,
 ////    which makes every charge cheaper.
+//// 4. A spend may add lovelace to the wallet, and nothing else. The wallet
+////    datum grows when the owner adds a row to the table, and a bigger UTxO
+////    must hold more lovelace; this lets the same transaction bring it. Every
+////    other asset still enters only through `Deposit` and its rules.
 
 use aiken/collection/list
 use cardano/address.{Credential, Script, VerificationKey, from_script}
@@ -31,6 +35,9 @@ use contracts_library/smart_wallet/types.{
   Burn, Close, Deposit, Mint, MintRedeemer, Spend, SpendRedeemer,
   UpdatePermissions, WalletDatum,
 }
+
+/// More lovelace than will ever exist (the supply is capped at 45 * 10^15).
+const max_lovelace = 45_000_000_000_000_000
 
 /// A wallet UTxO is identified by the NFT minted under this script's own
 /// policy (one-shot, via `seed_utxo`). Its datum carries the delegated
@@ -63,7 +70,14 @@ validator account(
           checks.withdrawals_invoked(wallet_datum.spenders, self.withdrawals),
           checks.validate_spend_continuation(
             wallet_datum,
-            own_input.output.value,
+            // The continuation may hold any amount of lovelace, and at most
+            // what the input holds of every other asset.
+            assets.add(
+              own_input.output.value,
+              assets.ada_policy_id,
+              assets.ada_asset_name,
+              max_lovelace,
+            ),
             own_input.output.address,
             own_hash,
             wallet_token_name,
@@ -262,8 +276,8 @@ test spend_that_changes_the_deposit_rules_rejected() {
   )
 }
 
-test spend_that_adds_value_rejected() {
-  // Additions go through `Deposit`, where the deposit rules run.
+test spend_that_adds_tokens_rejected() {
+  // Token additions go through `Deposit`, where the deposit rules run.
   !t_spend(
     t_datum(0),
     Spend,
@@ -271,6 +285,33 @@ test spend_that_adds_value_rejected() {
       ..t_payout([Pair(Script(t_rule), 0)]),
       outputs: [t_output(3_000_000, 31, t_datum(1))],
     },
+  )
+}
+
+test spend_that_adds_lovelace_accepted() {
+  // The table grew by a row, so the wallet UTxO needs more lovelace.
+  t_spend(
+    t_datum(0),
+    Spend,
+    Transaction {
+      ..t_payout([Pair(Script(t_rule), 0)]),
+      outputs: [t_output(4_000_000, 30, t_datum(1))],
+    },
+  )
+}
+
+test spend_that_adds_another_token_rejected() {
+  let junk = Output {
+    ..t_output(3_000_000, 20, t_datum(1)),
+    value: assets.from_lovelace(3_000_000)
+      |> assets.add(t_wallet, t_nft, 1)
+      |> assets.add(t_tusd, "tUSD", 20)
+      |> assets.add(t_tusd, "junk", 1),
+  }
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction { ..t_payout([Pair(Script(t_rule), 0)]), outputs: [junk] },
   )
 }
 

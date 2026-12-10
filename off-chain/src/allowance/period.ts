@@ -1,14 +1,14 @@
-// Period arithmetic, the same as the on-chain `token_period_limit` rule
-// (spec/allowance.md): period k is [anchor + k·interval, anchor + (k+1)·interval)
-// and the rule's `period` value is the END of the period an instant falls in.
-// All times are POSIX milliseconds.
+// Period arithmetic, the same as the on-chain `allowances` rule
+// (spec/allowance.md): period k of a row is
+// [anchor + k·interval, anchor + (k+1)·interval) and the row's `period` value
+// is the END of the period an instant falls in. All times are POSIX ms.
 
 import type { PeriodState } from "./types.js";
 
 /** End (exclusive) of the period containing `time`. Same formula as the validator. */
 export function periodEnd(anchor: number, interval: number, time: number): number {
   if (!(interval > 0)) throw new RangeError("interval must be positive");
-  if (time < anchor) throw new RangeError("time is before the subscription start");
+  if (time < anchor) throw new RangeError("time is before the start");
   return anchor + (Math.floor((time - anchor) / interval) + 1) * interval;
 }
 
@@ -23,17 +23,17 @@ export function spentThisPeriod(
   return periodEnd(anchor, interval, now) === state.period ? state.accSpend : 0n;
 }
 
-/** What the merchant may still charge in the period containing `now`. */
+/** What the spender may still take in the period containing `now`. */
 export function availableNow(
   anchor: number,
   interval: number,
-  price: bigint,
+  maxSpend: bigint,
   state: PeriodState,
   now: number,
 ): bigint {
   if (now < anchor) return 0n;
   const spent = spentThisPeriod(anchor, interval, state, now);
-  return spent >= price ? 0n : price - spent;
+  return spent >= maxSpend ? 0n : maxSpend - spent;
 }
 
 /** The state the rule requires after charging `amount` at `now`. */

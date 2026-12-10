@@ -14,19 +14,22 @@ export interface TokenRef {
 }
 
 /**
- * A merchant: the key that signs charges and the address that receives them.
- * The merchant's Settings instance (contracts-library) holds
- * `WalletConfig { members: [keyHash], threshold: 1 }`; every subscriber wallet
- * reads it to know who may charge.
+ * A merchant. Three things that are often one key are separate here:
+ *
+ * - `keyHash`, the merchant's admin key. It governs the merchant's Settings
+ *   instance (contracts-library), signs its directory profile, and its
+ *   enterprise address is where accounts leave their notices. It can stay in
+ *   cold storage.
+ * - `address`, where every payment goes. Any address: a cold wallet, a
+ *   multisig, a treasury script.
+ * - the charging keys: the `members` of the Settings instance. Hot keys held
+ *   by the collector. The merchant replaces them in Settings without any
+ *   subscriber signing anything.
  */
 export interface MerchantRef {
-  /** Payment key hash: the only member allowed to charge. */
+  /** Payment key hash of the admin key. */
   keyHash: string;
-  /**
-   * Receives the payouts. The recipient allow list checks every output that
-   * leaves a wallet, the merchant's change included, so this must also be the
-   * address the merchant pays fees from and gets change at.
-   */
+  /** Receives the payments. */
   address: string;
   /** The one-shot seed UTxO that identifies the merchant's Settings instance. */
   settingsSeed: OutRef;
@@ -45,24 +48,62 @@ export interface Plan {
 }
 
 /**
- * Everything that, with the plan, identifies one subscription: the UTxO the
- * subscriber spent to create the wallet, the subscriber's key (the wallet's
- * admin) and the subscription start. Anyone can re-derive the wallet address
- * and every script hash from it.
+ * Everything that identifies one account: the UTxO its owner spent to create
+ * it, the owner's key and the token it holds. Anyone can re-derive the account
+ * address and every script hash from it.
  */
-export interface SubscriptionRef {
-  planId: string;
+export interface AccountRef {
   seed: OutRef;
-  /** Payment key hash of the subscriber (wallet admin). */
-  admin: string;
-  /** Subscription start (POSIX ms): period k is [anchor + k·interval, anchor + (k+1)·interval). */
-  anchor: number;
+  /** Payment key hash of the owner. */
+  owner: string;
+  token: TokenRef;
 }
 
-/** The `token_period_limit` state stored in the wallet datum. */
+/** Who may charge an allowance. */
+export type Spender =
+  /** One key: an AI agent, or a merchant with a single key. */
+  | { kind: "key"; hash: string }
+  /** The members of a Settings instance (a merchant's charging keys). */
+  | { kind: "members"; settingsPolicy: string };
+
+/** The part of an allowance that moves: which period was last charged, and how much. */
 export interface PeriodState {
   /** End (POSIX ms) of the last charged period; 0 = never charged. */
   period: number;
   /** Token units charged in that period. */
   accSpend: bigint;
+}
+
+/**
+ * One row of an account's table: `spender` may take at most `maxSpend` of
+ * `token` per `interval`, only by paying `recipient`.
+ */
+export interface Allowance extends PeriodState {
+  /** A name for the row (a plan id, an agent's name): 1 to 32 bytes of text. */
+  label: string;
+  spender: Spender;
+  /** The only address payments may go to (bech32). */
+  recipient: string;
+  token: TokenRef;
+  /** Token units per period. */
+  maxSpend: bigint;
+  /** Period length in ms. */
+  interval: number;
+  /** Start of the first period (POSIX ms). */
+  anchor: number;
+}
+
+/** A row to add: its state starts clean and, unless given, it starts now. */
+export type NewAllowance = Omit<Allowance, "period" | "accSpend" | "anchor"> & { anchor?: number };
+
+/**
+ * The inline datum of the output that pays a charge: which account paid, for
+ * which row and which period. A merchant reconciles its income with it.
+ */
+export interface Receipt {
+  /** Script hash of the account. */
+  account: string;
+  label: string;
+  /** End (POSIX ms) of the period the payment belongs to. */
+  period: number;
 }

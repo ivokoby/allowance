@@ -22,20 +22,34 @@ export function hasBundledBlueprint(): boolean {
   return bundledBlueprint !== null;
 }
 
-/**
- * The unparameterised compiled code of our `token_period_limit` rule. The
- * blueprint lists it once per handler (publish, withdraw, else); they share
- * the same code.
- */
-export function tokenPeriodLimitCode(blueprint: Blueprint | null = bundledBlueprint): string {
-  const validator = blueprint?.validators.find((v) =>
-    v.title.startsWith("token_period_limit.token_period_limit."),
-  );
+/** The blueprint lists a validator once per handler; they share the same code. */
+function codeOf(name: string, blueprint: Blueprint | null): string {
+  const validator = blueprint?.validators.find((v) => v.title.startsWith(`${name}.${name}.`));
   if (!validator) {
     throw new AllowanceError(
       "INVALID_INPUT",
-      "The token_period_limit validator is not in the blueprint. Run `just build` first.",
+      `The ${name} validator is not in the blueprint. Run \`just build\` first.`,
     );
   }
   return validator.compiledCode;
+}
+
+/** The unparameterised compiled code of the `account` validator. */
+export function accountCode(blueprint: Blueprint | null = bundledBlueprint): string {
+  return codeOf("account", blueprint);
+}
+
+/** The unparameterised compiled code of the `allowances` rule. */
+export function allowancesCode(blueprint: Blueprint | null = bundledBlueprint): string {
+  return codeOf("allowances", blueprint);
+}
+
+/** Hashes of the unparameterised validators, for reference in a deployment file. */
+export function blueprintHashes(blueprint: Blueprint | null = bundledBlueprint): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const name of ["account", "allowances"]) {
+    const validator = blueprint?.validators.find((v) => v.title.startsWith(`${name}.${name}.`));
+    if (validator) hashes[name] = validator.hash;
+  }
+  return hashes;
 }

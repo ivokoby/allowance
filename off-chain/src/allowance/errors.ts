@@ -4,17 +4,21 @@ export type AllowanceErrorCode =
   | "NOT_DUE"
   /** The wallet holds less of the token than the charge or the request needs. */
   | "INSUFFICIENT_BALANCE"
-  /** The wallet's rules are not the ones the plan describes (changed or forged). */
+  /** The account's rules are not the expected ones (forged, or unreadable). */
   | "RULES_MODIFIED"
-  /** No wallet UTxO at the derived address (closed, or never created). */
+  /** No account UTxO at the derived address (closed, or never created). */
   | "WALLET_NOT_FOUND"
+  /** The account's table has no row for this plan or label (never added, or removed). */
+  | "ALLOWANCE_NOT_FOUND"
+  /** The account already has this exact allowance. */
+  | "ALREADY_SUBSCRIBED"
   /** The merchant's Settings UTxO is missing. */
   | "SETTINGS_NOT_FOUND"
   /** The current period ends too soon to fit a charge in it; retry in the next one. */
   | "WINDOW_TOO_SHORT"
-  /** The paying wallet is not the one this action needs (e.g. not the merchant). */
+  /** The signing wallet is not the one this action needs (e.g. not one of the merchant's charging keys). */
   | "WRONG_PAYER"
-  /** A usage charge larger than what is left of the period's budget. */
+  /** A charge larger than what is left of the period's budget. */
   | "OVER_LIMIT"
   /** A value given to the SDK is not usable. */
   | "INVALID_INPUT"

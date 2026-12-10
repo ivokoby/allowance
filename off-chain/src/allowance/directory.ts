@@ -8,9 +8,14 @@
 // `sig(merchant key)`: only that key can mint it, so a profile carrying it was
 // published by that merchant. A merchant updates its plans by publishing a
 // newer profile; readers take the newest one per merchant.
+//
+// The profile names the merchant's admin key (it signs the profile and governs
+// the merchant's Settings), the address payments go to, which may be any
+// address, and the Settings instance that lists the keys allowed to charge.
 
 import {
   type Data,
+  deserializeAddress,
   deserializeDatum,
   guard,
   hexToString,
@@ -27,7 +32,7 @@ import {
   type UTxO,
 } from "@meshsdk/core";
 
-import { paymentKeyHash, quantityOf } from "./chain.js";
+import { quantityOf } from "./chain.js";
 import { AllowanceError } from "./errors.js";
 import { deriveMerchant } from "./scripts.js";
 import type { MerchantRef, Plan, TokenRef } from "./types.js";
@@ -136,7 +141,7 @@ export function checkProfile(profile: MerchantProfile): void {
 }
 
 /**
- * `Constr 0 [version, name, key_hash, address, settings_seed_tx, settings_seed_index,
+ * `Constr 0 [version, name, admin_key_hash, payout_address, settings_seed_tx, settings_seed_index,
  *  token_policy, token_name, [Constr 0 [id, title, description, price, interval, periods]], published_at]`
  */
 export function profileToData(profile: MerchantProfile): Data {
@@ -230,7 +235,7 @@ export interface DirectoryEntry {
 
 /**
  * Every merchant in the directory: for each merchant key, its newest profile
- * that carries that key's profile token and pays to an address of that key.
+ * that carries that key's profile token.
  * With `checkSettings`, also only merchants whose Settings UTxO exists.
  */
 export async function readDirectory(
@@ -247,7 +252,7 @@ export async function readDirectory(
     const { keyHash, address } = profile.merchant;
     if (quantityOf(utxo, profileUnit(keyHash)) < 1n) continue; // not minted by that key
     try {
-      if (paymentKeyHash(address) !== keyHash) continue; // payouts must go to the signing key
+      deserializeAddress(address); // the payout address must at least be an address
     } catch {
       continue;
     }

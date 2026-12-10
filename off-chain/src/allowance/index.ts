@@ -5,6 +5,6 @@ export * from "./blueprint.js";
 export * from "./scripts.js";
 export * from "./codec.js";
 export * from "./chain.js";
-export * from "./subscriptions.js";
+export * from "./accounts.js";
 export * from "./transactions.js";
 export * from "./directory.js";

@@ -4,7 +4,7 @@
 // public chain data), and read by the CLI, the collector and the web app.
 
 import { AllowanceError } from "./allowance/errors.js";
-import type { MerchantRef, OutRef, Plan, TokenRef } from "./allowance/types.js";
+import type { AccountRef, MerchantRef, Plan, TokenRef } from "./allowance/types.js";
 
 export interface DeploymentToken extends TokenRef {
   symbol: string;
@@ -32,14 +32,16 @@ export interface Deployment {
     settingsPolicy?: string;
     settingsAddress?: string;
     noticeAddress?: string;
+    /** The keys allowed to charge when the file was written (the chain is the source of truth). */
+    chargeKeys?: string[];
   };
   plans: DeploymentPlan[];
   /** Hashes of the scripts used, for reference. */
   scripts?: Record<string, string>;
   /** Example transactions on this network, by name. */
   transactions?: Record<string, string>;
-  /** Example subscriptions on this network, by name. */
-  subscriptions?: Record<string, { planId: string; seed: OutRef; admin: string; anchor: number }>;
+  /** Example accounts on this network, by name. */
+  accounts?: Record<string, AccountRef>;
 }
 
 /** The SDK plans of a deployment. */
