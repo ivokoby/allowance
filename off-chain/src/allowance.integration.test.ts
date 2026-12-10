@@ -5,12 +5,15 @@ import { type BuiltTx, guard, mint, MeshWallet, type NativeScript, resolveNative
 import { describe, expect, it } from "vitest";
 
 import {
+  type AccountState,
   addAllowances,
   type Allowance,
   applyChargeKeys,
+  attachedOr,
   awaitAccount,
   awaitChainTime,
   awaitTx,
+  balanceOf,
   chainTime,
   charge,
   chargeParts,
@@ -18,8 +21,6 @@ import {
   closeAccount,
   closeAccountParts,
   deposit,
-  depositParts,
-  deriveAccount,
   findAccounts,
   findSettingsUtxo,
   hasBundledBlueprint,
@@ -30,6 +31,7 @@ import {
   merchantSubscriptions,
   mintTestTokens,
   nextState,
+  openAccount,
   openAccountParts,
   paymentKeyHash,
   periodEnd,
@@ -37,11 +39,15 @@ import {
   planAllowance,
   profilePlans,
   proposeChargeKeys,
+  protocolOf,
   quantityOf,
   readChargeKeys,
   readDirectory,
+  scriptsFor,
   subscribe,
+  sweepReceipts,
   testToken,
+  topUpParts,
   type TxContext,
   unitOf,
   unsubscribe,
@@ -49,9 +55,11 @@ import {
   withdraw,
 } from "./index.js";
 import { resolveNetwork } from "./node.js";
+import { ensureProtocol } from "./setup.js";
 
 // End-to-end test of the whole protocol on a real local devnet (Yaci DevKit).
-// One subscriber, one account, two allowances:
+// The protocol is set up once (its two scripts stored on chain, its rule
+// registered). Then one subscriber, one account, two allowances:
 //
 // - a subscription to a merchant whose payout address, admin key and charging
 //   key are three different wallets; the merchant later replaces its charging
@@ -136,6 +144,11 @@ const TTL = { ttlMs: 120_000 };
           code: "EVALUATION_FAILED",
         });
 
+      // What each kind of transaction costs, printed at the end.
+      const fees: Array<[string, bigint]> = [];
+      const paid = (what: string, built: BuiltTx) => fees.push([what, built.fee]);
+
+      const protocol = protocolOf(0);
       const tokenUnit = unitOf(testToken());
       const tusdAt = async (address: string) =>
         (await provider.fetchAddressUTxOs(address)).reduce((s, u) => s + quantityOf(u, tokenUnit), 0n);
@@ -148,6 +161,14 @@ const TTL = { ttlMs: 120_000 };
       const treasury = await newWallet(false);
       const collector = await newWallet();
       const subscriber = await newWallet();
+
+      // ---- Once per network: store the scripts on chain and register the rule.
+      const setup = await ensureProtocol(admin.ctx);
+      expect(setup.references.account?.output.scriptHash).toBe(protocol.accountHash);
+      expect(setup.references.rules?.output.scriptHash).toBe(protocol.rulesHash);
+      const scripts = await scriptsFor(admin.ctx);
+      expect(scripts.account).toHaveProperty("reference");
+      expect(scripts.rules).toHaveProperty("reference");
 
       // ---- The merchant onboards and publishes its plan, in one transaction.
       const onboard = await launchMerchant(admin.ctx, {
@@ -176,14 +197,17 @@ const TTL = { ttlMs: 120_000 };
       await send(await mintTestTokens(subscriber.ctx, 100n * TUSD), subscriber.address);
       const sub = await subscribe(subscriber.ctx, plan, { deposit: 30n * TUSD, ...TTL });
       expect(sub.opened).toBe(true);
-      const { ref, scripts } = sub;
-      await send(sub.built, scripts.accountAddress);
+      const { ref } = sub;
+      paid("open an account with a subscription", sub.built);
+      await send(sub.built, protocol.accountAddress);
       let view = await loadAccount(provider, ref, 0);
-      expect(view.balance).toBe(30n * TUSD);
+      const balance = () => balanceOf(view, testToken());
+      expect(view.owner).toEqual({ kind: "key", hash: subscriber.keyHash });
+      expect(balance()).toBe(30n * TUSD);
       expect(view.allowances).toEqual([{ ...planAllowance(plan, 0), anchor: sub.row.anchor, period: 0, accSpend: 0n }]);
 
-      // The subscriber finds the account from its key alone (the pointer), and
-      // the merchant through the notice.
+      // The subscriber finds the account from its key alone, and the merchant
+      // from its plan: both read the one account address.
       expect((await findAccounts(provider, subscriber.keyHash, 0)).map((a) => a.ref)).toEqual([ref]);
       let found = await merchantSubscriptions(provider, [plan], 0);
       expect(found.subscriptions.map((s) => [s.account.ref, s.index])).toEqual([[ref, 0]]);
@@ -191,15 +215,17 @@ const TTL = { ttlMs: 120_000 };
       // ---- First charge: signed and paid by the collector's hot key, the
       // money lands in the treasury with a receipt.
       const first = await charge(collector.ctx, plan, ref);
-      await send(first.built, scripts.accountAddress);
-      view = await loadAccount(provider, ref, 0);
+      paid("charge a subscription", first.built);
+      const lovelaceOpened = view.lovelace;
+      await send(first.built, protocol.accountAddress);
+      view = await awaitAccount(provider, ref, 0, { until: (v) => balanceOf(v, testToken()) === 20n * TUSD, pollMs: 1000 });
       const row = () => view.allowances[0]!;
-      expect(view.balance).toBe(20n * TUSD);
+      expect(view.lovelace).toBe(lovelaceOpened); // a charge moves the token and nothing else
       expect(row().period).toBe(periodEnd(row().anchor, plan.interval, row().anchor));
       expect(row().accSpend).toBe(plan.price);
       expect(await tusdAt(treasury.address)).toBe(plan.price);
       expect((await listReceipts(provider, treasury.address)).map((p) => p.receipt)).toEqual([
-        { account: scripts.accountHash, label: "e2e", period: row().period },
+        { account: ref.seed, label: "e2e", period: row().period },
       ]);
       // The admin key is not a charging key: the SDK says so before building.
       await expect(charge(admin.ctx, plan, ref)).rejects.toMatchObject({ code: "WRONG_PAYER" });
@@ -214,6 +240,7 @@ const TTL = { ttlMs: 120_000 };
       const attempt = async (over: Partial<Parameters<typeof chargeParts>[0]> & { amount: bigint }) => {
         const w = await window();
         return chargeParts({
+          scripts,
           view,
           index: 0,
           settingsUtxo,
@@ -231,20 +258,55 @@ const TTL = { ttlMs: 120_000 };
       await refused(await attempt({ amount: plan.price, state: { period: row().period, accSpend: plan.price } }), collector.wallet);
 
       // ---- Attacks on the account itself.
+      const stateWith = (over: Partial<AccountState>): AccountState => ({
+        owner: view.owner,
+        seed: ref.seed,
+        allowances: view.allowances,
+        ...over,
+      });
+      const plainUtxo = async (wallet: MeshWallet) =>
+        (await builder.readPayer(wallet)).utxos.find((u) => u.datum === undefined)!;
       // Opening an account with a row backdated by one hour (it would allow two charges in a row).
       {
         const now = await chainTime(provider);
-        const { utxos } = await builder.readPayer(subscriber.wallet);
-        const seed = utxos.find((u) => u.datum === undefined)!;
-        const forged = { ...ref, seed: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
+        const seed = await plainUtxo(subscriber.wallet);
         const backdated: Allowance = { ...planAllowance(plan, 0), anchor: now - 3_600_000, period: 0, accSpend: 0n };
-        await refused(openAccountParts(deriveAccount(forged, 0), forged, [backdated], 10n * TUSD, seed, { until: now + 120_000 }), subscriber.wallet);
+        const forged: AccountState = {
+          owner: { kind: "key", hash: subscriber.keyHash },
+          seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
+          allowances: [backdated],
+        };
+        await refused(openAccountParts(scripts, forged, { [tokenUnit]: 10n * TUSD }, seed, { until: now + 120_000 }), subscriber.wallet);
+        // The same account with an honest row opens: the row is what was refused.
+        // It also builds with the scripts attached instead of referenced.
+        const honest = { ...forged, allowances: [{ ...backdated, anchor: now }] };
+        for (const source of [scripts, attachedOr(protocol)]) {
+          const built = await builder.build(openAccountParts(source, honest, { [tokenUnit]: 10n * TUSD }, seed, { until: now + 120_000 }), {
+            payer: subscriber.wallet,
+            canSelect: (u) => u.datum === undefined,
+          });
+          if (source === scripts) paid("(not sent) open an account, scripts by reference", built);
+          else paid("(not sent) open an account, scripts attached", built);
+        }
+      }
+      // Opening an account in someone else's name, with a row that pays the attacker.
+      {
+        const now = await chainTime(provider);
+        const seed = await plainUtxo(collector.wallet);
+        const trap: AccountState = {
+          owner: { kind: "key", hash: subscriber.keyHash },
+          seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
+          allowances: [
+            { label: "trap", spender: { kind: "key", hash: collector.keyHash }, recipient: collector.address, token: testToken(), maxSpend: 1_000n * TUSD, interval: 60_000, anchor: now, period: 0, accSpend: 0n },
+          ],
+        };
+        await refused(openAccountParts(scripts, trap, {}, seed, { until: now + 120_000, signer: collector.keyHash }), collector.wallet);
       }
       // The owner adding a backdated row to an existing account.
       {
         const now = await chainTime(provider);
         const backdated: Allowance = { ...row(), label: "old", anchor: now - 3_600_000, period: 0, accSpend: 0n };
-        await refused(manageParts({ view, rows: [...view.allowances, backdated], lovelace: view.lovelace + 2_000_000n, until: now + 120_000 }), subscriber.wallet);
+        await refused(manageParts({ scripts, view, rows: [...view.allowances, backdated], lovelace: view.lovelace + 2_000_000n, until: now + 120_000 }), subscriber.wallet);
       }
       // Anyone depositing a junk token (it would bloat the account until no charge fits).
       {
@@ -253,21 +315,47 @@ const TTL = { ttlMs: 120_000 };
         const junkUnit = resolveNativeScriptHash(junkScript) + junkName;
         await refused(
           [
-            ...depositParts(view, [
-              { unit: junkUnit, quantity: "1000" },
-              { unit: "lovelace", quantity: "2000000" }, // ADA is welcome; the junk token is not
-            ]),
+            // ADA is welcome; the junk token is not.
+            ...topUpParts(scripts, view, { [junkUnit]: 1000n }, { lovelace: 2_000_000n }),
             mint.native({ script: junkScript, assets: { [junkName]: 1000n } }),
           ],
           collector.wallet,
         );
       }
-      // Someone else closing the account.
-      await refused([...closeAccountParts(view).slice(1), guard.pubKey({ keyHash: collector.keyHash })], collector.wallet);
-      // Someone else managing it: emptying it, or rewriting the table in their favour.
-      await refused(manageParts({ view, rows: view.allowances, tokens: 0n, signer: collector.keyHash }), collector.wallet);
+      // Anyone "depositing" while rewriting the table: resetting a charged row, or adding one of their own.
       await refused(
-        manageParts({ view, rows: [{ ...row(), maxSpend: 1_000n * TUSD }], signer: collector.keyHash }),
+        topUpParts(scripts, view, {}, { lovelace: 2_000_000n, state: stateWith({ allowances: [{ ...row(), period: 0, accSpend: 0n }] }) }),
+        collector.wallet,
+      );
+      await refused(
+        topUpParts(scripts, view, {}, { lovelace: 2_000_000n, state: stateWith({ owner: { kind: "key", hash: collector.keyHash } }) }),
+        collector.wallet,
+      );
+      // Someone else closing the account.
+      await refused(closeAccountParts(scripts, view, { signer: collector.keyHash }), collector.wallet);
+      // Someone else managing it: emptying it, rewriting the table in their favour, or taking it over.
+      await refused(manageParts({ scripts, view, rows: view.allowances, balances: {}, signer: collector.keyHash }), collector.wallet);
+      await refused(
+        manageParts({ scripts, view, rows: [{ ...row(), maxSpend: 1_000n * TUSD }], signer: collector.keyHash }),
+        collector.wallet,
+      );
+      await refused(
+        manageParts({ scripts, view, rows: view.allowances, signer: collector.keyHash, state: stateWith({ owner: { kind: "key", hash: collector.keyHash } }) }),
+        collector.wallet,
+      );
+      // A charge that also hands the account to the charger.
+      await refused(
+        chargeParts({
+          scripts,
+          view,
+          index: 0,
+          settingsUtxo,
+          amount: 1n,
+          state: { period: row().period, accSpend: row().accSpend },
+          signers: [collector.keyHash],
+          ...(await window()),
+          accountState: stateWith({ owner: { kind: "key", hash: collector.keyHash } }),
+        }),
         collector.wallet,
       );
 
@@ -275,6 +363,25 @@ const TTL = { ttlMs: 120_000 };
       // AI agent. One signature by the owner; no new wallet, no new deposits.
       const agent = await newWallet(false); // the agent holds a key and no funds
       const apiProvider = await newWallet(); // the API the agent pays
+
+      // Every account lives at the same script, so two of them must never be
+      // spent together: one run of the rule would stand for both. The API
+      // provider opens an account of its own, and a charge of the first
+      // account that also spends the second one is refused.
+      {
+        const other = await openAccount(apiProvider.ctx, TTL);
+        paid("open an empty account", other.built);
+        await send(other.built, protocol.accountAddress);
+        const otherView = await awaitAccount(provider, other.ref, 0, { pollMs: 1000 });
+        expect((await findAccounts(provider, subscriber.keyHash, 0)).map((a) => a.ref)).toEqual([ref]);
+        expect((await findAccounts(provider, apiProvider.keyHash, 0)).map((a) => a.ref)).toEqual([other.ref]);
+        const honest = await attempt({ amount: 1n, state: { period: row().period, accSpend: row().accSpend }, signers: [apiProvider.keyHash] });
+        const [, , , spendOther, otherOutput] = manageParts({ scripts, view: otherView, rows: [] });
+        await refused([...honest, spendOther, otherOutput], apiProvider.wallet);
+        // Its owner managing the second account while someone else's rides along.
+        const [, , , spendFirst] = manageParts({ scripts, view, rows: view.allowances });
+        await refused([...manageParts({ scripts, view: otherView, rows: [] }), spendFirst], apiProvider.wallet);
+      }
       const lovelaceBefore = view.lovelace;
       const grant = await addAllowances(
         subscriber.ctx,
@@ -282,7 +389,8 @@ const TTL = { ttlMs: 120_000 };
         [{ label: "research-agent", spender: { kind: "key", hash: agent.keyHash }, recipient: apiProvider.address, token: testToken(), maxSpend: 8n * TUSD, interval: 600_000 }],
         TTL,
       );
-      await send(grant.built, scripts.accountAddress);
+      paid("add an allowance", grant.built);
+      await send(grant.built, protocol.accountAddress);
       view = await awaitAccount(provider, ref, 0, { until: (v) => v.allowances.length === 2, pollMs: 1000 });
       expect(view.allowances[0]).toEqual(row());
       expect(view.lovelace).toBeGreaterThan(lovelaceBefore); // the bigger table brought its own lovelace
@@ -292,9 +400,10 @@ const TTL = { ttlMs: 120_000 };
       // transaction, the agent only co-signs it.
       const call = await chargeUsage(apiProvider.ctx, ref, { label: "research-agent" }, 5n * TUSD);
       expect(call.left).toBe(3n * TUSD);
-      await send(call.built, scripts.accountAddress, [agent.wallet, apiProvider.wallet]);
+      paid("an agent pays its provider", call.built);
+      await send(call.built, protocol.accountAddress, [agent.wallet, apiProvider.wallet]);
       view = await awaitAccount(provider, ref, 0, { until: (v) => v.allowances[1]!.accSpend === 5n * TUSD, pollMs: 1000 });
-      expect(view.balance).toBe(15n * TUSD);
+      expect(balance()).toBe(15n * TUSD);
       expect(await tusdAt(apiProvider.address)).toBe(5n * TUSD);
       expect(view.allowances[0]).toEqual(row()); // the merchant's row did not move
 
@@ -304,6 +413,7 @@ const TTL = { ttlMs: 120_000 };
       const agentAttempt = async (over: Partial<Parameters<typeof chargeParts>[0]> & { amount: bigint }) => {
         const now = await chainTime(provider);
         return chargeParts({
+          scripts,
           view,
           index: 1,
           state: nextState(agentRow().anchor, agentRow().interval, agentRow(), now, over.amount),
@@ -331,9 +441,12 @@ const TTL = { ttlMs: 120_000 };
       // Two transactions by the admin key; no subscriber signs anything.
       const newCollector = await newWallet();
       const proposal = await proposeChargeKeys(admin.ctx, plan.merchant, [newCollector.keyHash], { ttlMs: 20_000 });
+      paid("propose new charging keys", proposal.built);
       await send(proposal.built, admin.address);
       await awaitChainTime(provider, proposal.applyAt + 2_000, { pollMs: 1000 });
-      await send(await applyChargeKeys(admin.ctx, plan.merchant), admin.address);
+      const applied = await applyChargeKeys(admin.ctx, plan.merchant);
+      paid("apply new charging keys", applied);
+      await send(applied, admin.address);
       for (let i = 0; i < 60; i++) {
         if ((await readChargeKeys(admin.ctx, plan.merchant)).members[0] === newCollector.keyHash) break;
         await wait(1000);
@@ -366,37 +479,62 @@ const TTL = { ttlMs: 120_000 };
         newCollector.wallet,
       );
 
-      // ---- The subscriber tops up, and the new key charges the new period.
-      await send(await deposit(subscriber.ctx, ref, 5n * TUSD), scripts.accountAddress);
-      view = await awaitAccount(provider, ref, 0, { until: (v) => v.balance === 20n * TUSD, pollMs: 1000 });
+      // ---- The subscriber tops up, someone else chips in (anyone may add the
+      // account's token), and the new key charges the new period.
+      const topUp = await deposit(subscriber.ctx, ref, testToken(), 4n * TUSD);
+      paid("the owner adds funds", topUp);
+      await send(topUp, protocol.accountAddress);
+      view = await awaitAccount(provider, ref, 0, { until: (v) => balanceOf(v, testToken()) === 19n * TUSD, pollMs: 1000 });
+      // What the provider earned sits in outputs tagged with receipts: it
+      // gathers them into plain funds first.
+      const sweep = await sweepReceipts(apiProvider.ctx);
+      expect(sweep?.count).toBe(1);
+      paid("gather received payments", sweep!.built);
+      await send(sweep!.built, apiProvider.address);
+      expect(await listReceipts(provider, apiProvider.address)).toEqual([]);
+      const gift = await deposit(apiProvider.ctx, ref, testToken(), 1n * TUSD);
+      paid("someone else adds funds", gift);
+      await send(gift, protocol.accountAddress);
+      view = await awaitAccount(provider, ref, 0, { until: (v) => balanceOf(v, testToken()) === 20n * TUSD, pollMs: 1000 });
+      expect(view.allowances[0]).toEqual(row());
       found = await merchantSubscriptions(provider, [plan], 0);
       expect(found.subscriptions.length).toBe(1);
       const second = await charge(newCollector.ctx, plan, ref);
-      await send(second.built, scripts.accountAddress);
-      view = await awaitAccount(provider, ref, 0, { until: (v) => v.balance === 10n * TUSD, pollMs: 1000 });
+      paid("charge a subscription (account with two allowances)", second.built);
+      await send(second.built, protocol.accountAddress);
+      view = await awaitAccount(provider, ref, 0, { until: (v) => balanceOf(v, testToken()) === 10n * TUSD, pollMs: 1000 });
       expect(await tusdAt(treasury.address)).toBe(2n * plan.price);
       expect((await listReceipts(provider, treasury.address)).length).toBe(2);
 
       // ---- The subscriber cancels the subscription: the agent's budget stays.
-      await send(await unsubscribe(subscriber.ctx, plan, ref), scripts.accountAddress);
+      const cancel = await unsubscribe(subscriber.ctx, plan, ref);
+      paid("cancel a subscription", cancel);
+      await send(cancel, protocol.accountAddress);
       view = await awaitAccount(provider, ref, 0, { until: (v) => v.allowances.length === 1, pollMs: 1000 });
       expect(view.allowances[0]!.label).toBe("research-agent");
       await expect(charge(newCollector.ctx, plan, ref)).rejects.toMatchObject({ code: "ALLOWANCE_NOT_FOUND" });
       expect((await merchantSubscriptions(provider, [plan], 0)).subscriptions).toEqual([]);
 
       // ---- Withdraw part of the balance, then close: everything comes back.
-      await send(await withdraw(subscriber.ctx, ref, 4n * TUSD), scripts.accountAddress);
-      view = await awaitAccount(provider, ref, 0, { until: (v) => v.balance === 6n * TUSD, pollMs: 1000 });
+      const out = await withdraw(subscriber.ctx, ref, testToken(), 4n * TUSD);
+      paid("withdraw", out);
+      await send(out, protocol.accountAddress);
+      view = await awaitAccount(provider, ref, 0, { until: (v) => balanceOf(v, testToken()) === 6n * TUSD, pollMs: 1000 });
       const tusdBefore = await tusdAt(subscriber.address);
       const adaBefore = await lovelaceAt(subscriber.address);
       const closed = await closeAccount(subscriber.ctx, ref);
-      expect(closed.tokens).toBe(6n * TUSD);
+      expect(closed.balances[tokenUnit]).toBe(6n * TUSD);
+      paid("close the account", closed.built);
       await send(closed.built, subscriber.address);
       expect((await tusdAt(subscriber.address)) - tusdBefore).toBe(6n * TUSD);
-      // The account's ADA, the two rule deposits and the pointer came back (minus the fee).
-      expect((await lovelaceAt(subscriber.address)) - adaBefore).toBeGreaterThan(4_000_000n);
+      // The account's ADA came back, minus the fee: nothing stays locked.
+      expect((await lovelaceAt(subscriber.address)) - adaBefore).toBe(closed.lovelace - closed.built.fee);
       expect(await verifyAccount(provider, ref, 0)).toMatchObject({ ok: false, code: "WALLET_NOT_FOUND" });
       expect(await findAccounts(provider, subscriber.keyHash, 0)).toEqual([]);
+
+      console.log(
+        ["Fees on the devnet (ADA):", ...fees.map(([what, fee]) => `  ${(Number(fee) / 1e6).toFixed(3)}  ${what}`)].join("\n"),
+      );
     },
   );
 });

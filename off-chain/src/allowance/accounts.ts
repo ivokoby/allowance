@@ -1,89 +1,91 @@
-// Reading accounts back from the chain: find them through pointers (the
-// owner's side) and notices (the merchant's side), and verify each one by
-// re-deriving its scripts. A notice, a pointer, a wallet datum or anything
-// else read from the chain is never trusted on its own.
+// Reading accounts back from the chain. Every account is a UTxO at the one
+// account address, so finding them is a single query: an owner's accounts are
+// those that name the owner, a merchant's subscribers are those with a row
+// that matches one of its plans. Nothing read here is trusted on its own:
+// a UTxO counts as an account only when it carries the account NFT (which
+// proves it was created through the validator) and lists the `allowances`
+// rule, and nothing else, as its spender and depositor.
 
 import type { IFetcher, UTxO } from "@meshsdk/core";
 
 import { quantityOf, withInlineDatumOnly } from "./chain.js";
-import { accountKey, decodeAccountRef, decodeReceipt, decodeTable, decodeWalletDatum, isZero } from "./codec.js";
+import { accountKey, decodeReceipt, decodeState, decodeWalletDatum, isZero } from "./codec.js";
 import { AllowanceError } from "./errors.js";
 import { availableNow, chargeWindow, nextPeriodStart, periodEnd } from "./period.js";
-import {
-  type AccountScripts,
-  deriveAccount,
-  deriveMerchant,
-  noticeAddressOf,
-  pointerAddressOf,
-  unitOf,
-} from "./scripts.js";
-import type { AccountRef, Allowance, MerchantRef, NewAllowance, Plan, Receipt } from "./types.js";
+import { deriveMerchant, type Protocol, protocolOf, unitOf } from "./scripts.js";
+import type { AccountRef, Allowance, NewAllowance, Owner, Plan, Receipt, TokenRef } from "./types.js";
 
-/** An account as it is on chain right now, checked against its reference. */
+/** An account as it is on chain right now. */
 export interface AccountView {
   ref: AccountRef;
-  scripts: AccountScripts;
+  owner: Owner;
   utxo: UTxO;
-  /** Token units in the account. */
-  balance: bigint;
-  /** Lovelace in the account UTxO (returned when the account is closed, with the rule deposits). */
+  /** Lovelace in the account UTxO (returned when the account is closed). */
   lovelace: bigint;
+  /** Tokens in the account by unit, the account NFT aside. */
+  balances: Record<string, bigint>;
   /** The table, in on-chain order: a charge names a row by its position here. */
   allowances: Allowance[];
 }
 
-export type AccountVerification =
-  | { ok: true; view: AccountView }
-  | { ok: false; code: "WALLET_NOT_FOUND" | "RULES_MODIFIED"; reason: string; scripts: AccountScripts };
+/** Units of `token` an account holds. */
+export const balanceOf = (view: Pick<AccountView, "balances">, token: TokenRef): bigint =>
+  view.balances[unitOf(token)] ?? 0n;
 
 /**
- * Check that the account a reference points to exists and carries exactly the
- * expected rules: the `allowances` rule derived for this account as its only
- * spender, with a readable table, and the token deposit rule as its only
- * depositor. An account created with other scripts or parameters fails here.
+ * Read a UTxO at the account address as an account. Null when it is not one:
+ * no NFT, another set of rules, or a datum that cannot be read.
  */
+export function readAccount(protocol: Protocol, found: UTxO): AccountView | null {
+  if (found.output.address !== protocol.accountAddress) return null;
+  if (quantityOf(found, protocol.nftUnit) !== 1n) return null;
+  const utxo = withInlineDatumOnly(found);
+  const cbor = utxo.output.plutusData;
+  if (!cbor) return null;
+  try {
+    const datum = decodeWalletDatum(cbor);
+    if (datum.spenders.length !== 1 || datum.spenders[0]!.scriptHash !== protocol.rulesHash) return null;
+    if (datum.depositors.length !== 1 || datum.depositors[0]!.scriptHash !== protocol.rulesHash) return null;
+    if (!isZero(datum.depositors[0]!.data)) return null;
+    const state = decodeState(datum.spenders[0]!.data, protocol.networkId);
+    const balances: Record<string, bigint> = {};
+    for (const asset of utxo.output.amount) {
+      if (asset.unit !== "lovelace" && asset.unit !== protocol.nftUnit) balances[asset.unit] = BigInt(asset.quantity);
+    }
+    return {
+      ref: { seed: state.seed },
+      owner: state.owner,
+      utxo,
+      lovelace: quantityOf(utxo, "lovelace"),
+      balances,
+      allowances: state.allowances,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Every open account on the network. */
+export async function listAccounts(fetcher: IFetcher, networkId: number): Promise<AccountView[]> {
+  const protocol = protocolOf(networkId);
+  const utxos = await fetcher.fetchAddressUTxOs(protocol.accountAddress);
+  return utxos.flatMap((utxo) => readAccount(protocol, utxo) ?? []);
+}
+
+export type AccountVerification =
+  | { ok: true; view: AccountView }
+  | { ok: false; code: "WALLET_NOT_FOUND"; reason: string };
+
+/** Find the open account a reference names. */
 export async function verifyAccount(
   fetcher: IFetcher,
   ref: AccountRef,
   networkId: number,
 ): Promise<AccountVerification> {
-  const scripts = deriveAccount(ref, networkId);
-  const utxos = await fetcher.fetchAddressUTxOs(scripts.accountAddress, scripts.nftUnit);
-  const found = utxos.find((u) => quantityOf(u, scripts.nftUnit) === 1n);
-  if (!found) {
-    return { ok: false, code: "WALLET_NOT_FOUND", reason: "No account at the derived address (closed or never created)", scripts };
-  }
-  const fail = (reason: string): AccountVerification => ({ ok: false, code: "RULES_MODIFIED", reason, scripts });
-  const utxo = withInlineDatumOnly(found);
-
-  const cbor = utxo.output.plutusData;
-  if (!cbor) return fail("The account UTxO has no inline datum");
-  let allowances: Allowance[];
-  try {
-    const datum = decodeWalletDatum(cbor);
-    if (datum.spenders.length !== 1 || datum.spenders[0]!.scriptHash !== scripts.rulesHash) {
-      return fail("The account's spending rule is not the allowances rule");
-    }
-    if (datum.depositors.length !== 1 || datum.depositors[0]!.scriptHash !== scripts.depositHash) {
-      return fail("The account's deposit rule is not the expected one");
-    }
-    if (!isZero(datum.depositors[0]!.data)) return fail("The deposit rule holds unexpected data");
-    allowances = decodeTable(datum.spenders[0]!.data, networkId);
-  } catch (error) {
-    return fail(`The account datum cannot be read: ${(error as Error).message}`);
-  }
-
-  return {
-    ok: true,
-    view: {
-      ref,
-      scripts,
-      utxo,
-      balance: quantityOf(utxo, scripts.tokenUnit),
-      lovelace: quantityOf(utxo, "lovelace"),
-      allowances,
-    },
-  };
+  const key = accountKey(ref);
+  const view = (await listAccounts(fetcher, networkId)).find((account) => accountKey(account.ref) === key);
+  if (!view) return { ok: false, code: "WALLET_NOT_FOUND", reason: "There is no such account (closed or never opened)" };
+  return { ok: true, view };
 }
 
 /** Like `verifyAccount`, but throws an AllowanceError when it fails. */
@@ -94,10 +96,9 @@ export async function loadAccount(fetcher: IFetcher, ref: AccountRef, networkId:
 }
 
 /**
- * Wait until an account can be read and verified and, with `until`, shows what
- * a transaction just did. Public indexers can lag a few seconds behind a
- * confirmed transaction, and an asset-filtered address query sometimes more
- * than a plain one.
+ * Wait until an account can be read and, with `until`, shows what a
+ * transaction just did. Public indexers can lag a few seconds behind a
+ * confirmed transaction.
  */
 export async function awaitAccount(
   fetcher: IFetcher,
@@ -115,7 +116,6 @@ export async function awaitAccount(
       // a failed request: try again
     }
     if (result?.ok && (!until || until(result.view))) return result.view;
-    if (result && !result.ok && result.code === "RULES_MODIFIED") throw new AllowanceError(result.code, result.reason);
     if (Date.now() > deadline) {
       throw new AllowanceError("WALLET_NOT_FOUND", "The account did not show the expected state in time");
     }
@@ -123,53 +123,9 @@ export async function awaitAccount(
   }
 }
 
-// ---------------------------------------------------- pointers and notices
-
-/** Every well-formed account reference at `address`, once per account. */
-async function accountRefsAt(fetcher: IFetcher, address: string): Promise<Array<{ ref: AccountRef; utxo: UTxO }>> {
-  const utxos = await fetcher.fetchAddressUTxOs(address);
-  const seen = new Set<string>();
-  const found: Array<{ ref: AccountRef; utxo: UTxO }> = [];
-  for (const utxo of utxos) {
-    const ref = utxo.output.plutusData ? decodeAccountRef(utxo.output.plutusData) : null;
-    if (!ref || seen.has(accountKey(ref))) continue;
-    seen.add(accountKey(ref));
-    found.push({ ref, utxo });
-  }
-  return found;
-}
-
-/**
- * The pointers at an owner's pointer address: the accounts this key opened,
- * from any device. Only pointers naming `owner` count, and they are not
- * verified yet: pass each to `verifyAccount`, or use `findAccounts`.
- */
-export async function listPointers(
-  fetcher: IFetcher,
-  owner: string,
-  networkId: number,
-): Promise<Array<{ ref: AccountRef; utxo: UTxO }>> {
-  const found = await accountRefsAt(fetcher, pointerAddressOf(owner, networkId));
-  return found.filter((p) => p.ref.owner === owner);
-}
-
-/** The open, verified accounts of `owner`. */
+/** The open accounts a payment key owns. */
 export async function findAccounts(fetcher: IFetcher, owner: string, networkId: number): Promise<AccountView[]> {
-  const pointers = await listPointers(fetcher, owner, networkId);
-  const results = await Promise.all(pointers.map((p) => verifyAccount(fetcher, p.ref, networkId)));
-  return results.flatMap((r) => (r.ok ? [r.view] : []));
-}
-
-/**
- * The accounts that left a notice at a merchant's notice address. Not
- * verified: a notice costs its sender a deposit but proves nothing.
- */
-export async function listNotices(
-  fetcher: IFetcher,
-  merchant: Pick<MerchantRef, "keyHash">,
-  networkId: number,
-): Promise<AccountRef[]> {
-  return (await accountRefsAt(fetcher, noticeAddressOf(merchant.keyHash, networkId))).map((n) => n.ref);
+  return (await listAccounts(fetcher, networkId)).filter((a) => a.owner.kind === "key" && a.owner.hash === owner);
 }
 
 // ------------------------------------------------------------ subscriptions
@@ -229,39 +185,25 @@ export const subscriptionKey = (s: Pick<SubscriptionView, "account" | "row">): s
   `${accountKey(s.account.ref)}/${s.row.label}@${s.row.anchor}`;
 
 /**
- * Everything a merchant can charge: the verified accounts that left a notice,
- * and in them the rows that match one of the merchant's `plans`.
+ * Everything `plans` can charge: in every open account, the rows that match
+ * one of them. Pass `accounts` to reuse a listing.
  */
 export async function merchantSubscriptions(
   fetcher: IFetcher,
   plans: Plan[],
   networkId: number,
-): Promise<{ subscriptions: SubscriptionView[]; accounts: AccountView[]; closed: AccountRef[] }> {
-  const merchant = plans[0]?.merchant;
-  if (!merchant) return { subscriptions: [], accounts: [], closed: [] };
-  const refs = await listNotices(fetcher, merchant, networkId);
-  const results = await Promise.all(
-    refs.map(async (ref) => {
-      try {
-        return { ref, result: await verifyAccount(fetcher, ref, networkId) };
-      } catch {
-        return { ref, result: null };
-      }
-    }),
-  );
-  const accounts: AccountView[] = [];
-  const closed: AccountRef[] = [];
+  accounts?: AccountView[],
+): Promise<{ subscriptions: SubscriptionView[]; accounts: AccountView[] }> {
+  if (plans.length === 0) return { subscriptions: [], accounts: [] };
+  const all = accounts ?? (await listAccounts(fetcher, networkId));
   const subscriptions: SubscriptionView[] = [];
-  for (const { ref, result } of results) {
-    if (!result) continue;
-    if (!result.ok) {
-      if (result.code === "WALLET_NOT_FOUND") closed.push(ref);
-      continue;
-    }
-    accounts.push(result.view);
-    for (const plan of plans) subscriptions.push(...planSubscriptions(result.view, plan, networkId));
+  const subscribed: AccountView[] = [];
+  for (const account of all) {
+    const found = plans.flatMap((plan) => planSubscriptions(account, plan, networkId));
+    if (found.length > 0) subscribed.push(account);
+    subscriptions.push(...found);
   }
-  return { subscriptions, accounts, closed };
+  return { subscriptions, accounts: subscribed };
 }
 
 /** Can a row's spender charge it at `now`, and how much? */

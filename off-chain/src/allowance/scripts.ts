@@ -1,11 +1,10 @@
-// Derive every script of a merchant and of an account from their references.
-// The derivation is deterministic: the same inputs always give the same
-// addresses and script hashes, which is how anyone can check an account.
+// The protocol's scripts and addresses, and the scripts of a merchant.
+// Everything is deterministic: the same code always gives the same addresses
+// and script hashes, which is how anyone can check an account.
 
 import {
   deserializeAddress,
   applyParamsToScript,
-  mConStr0,
   mConStr1,
   type NativeScript,
   type PlutusScript,
@@ -18,7 +17,6 @@ import {
   stringToHex,
 } from "@meshsdk/core";
 import {
-  assetDepositAllowListScript,
   SETTINGS_TOKEN_NAME,
   type SettingsParams,
   settingsScript,
@@ -105,8 +103,6 @@ export function checkPlan(plan: Plan): void {
 
 export function checkAccountRef(ref: AccountRef): void {
   checkOutRef(ref.seed, "account seed");
-  if (!HEX56.test(ref.owner)) throw new AllowanceError("INVALID_INPUT", "owner key hash is not valid");
-  checkToken(ref.token);
 }
 
 /** Reject a row the rule would refuse, with a clear message. */
@@ -151,8 +147,6 @@ export interface MerchantScripts {
   settingsAddress: string;
   /** Unit of the Settings NFT (policy + "settings"). */
   settingsUnit: string;
-  /** Where accounts leave their notices: the admin key's enterprise address. */
-  noticeAddress: string;
 }
 
 const merchantCache = new Map<string, MerchantScripts>();
@@ -171,14 +165,13 @@ export function deriveMerchant(
     settingsPolicy: policy,
     settingsAddress: settingsScriptAddress(script, networkId),
     settingsUnit: policy + SETTINGS_TOKEN_NAME,
-    noticeAddress: noticeAddressOf(merchant.keyHash, networkId),
   };
   merchantCache.set(key, derived);
   return derived;
 }
 
 /** The enterprise address (no stake part) of a payment key. */
-export function noticeAddressOf(keyHash: string, networkId: number): string {
+export function enterpriseAddressOf(keyHash: string, networkId: number): string {
   return serializeAddressObj(pubKeyAddress(keyHash), networkId);
 }
 
@@ -195,85 +188,66 @@ export function planAllowance(plan: Plan, networkId: number): NewAllowance {
   };
 }
 
-// --------------------------------------------------------------- account
+// -------------------------------------------------------------- protocol
 
-export interface AccountScripts {
+/** The shared scripts of Allowance on one network: the same for every account. */
+export interface Protocol {
+  networkId: number;
   /** The account validator (spend and mint), a fork of the reference smart wallet. */
   accountScript: PlutusScript;
+  /** Its hash: the policy of every account's NFT. */
   accountHash: string;
+  /** Where every account lives. */
   accountAddress: string;
-  /** Unit of the account's NFT. */
+  /** Unit of the NFT each account UTxO carries. */
   nftUnit: string;
   /** Our rule: the table of allowances. */
   rulesScript: PlutusScript;
   rulesHash: string;
-  /** contracts-library: only the account's token (and ADA) may be deposited. */
-  depositScript: PlutusScript;
-  depositHash: string;
-  /** Unit of the account's token. */
-  tokenUnit: string;
-  /** Where the owner's account pointers live: a native script only the owner can spend. */
-  pointerScript: NativeScript;
-  pointerAddress: string;
+  /** Where the two scripts are stored on chain, to be used by reference. */
+  referenceAddress: string;
 }
 
-/** The native script behind an owner's pointer address. */
-export function pointerScriptOf(owner: string): NativeScript {
-  return { type: "sig", keyHash: owner };
-}
+/**
+ * The native script behind the reference address. It can never be satisfied:
+ * it needs a transaction that expired before slot 0, signed by a "key hash"
+ * that is the text "allowance/reference-scripts/", which no key hashes to. The
+ * scripts stored there stay there.
+ */
+export const REFERENCE_HOLDER_SCRIPT: NativeScript = {
+  type: "all",
+  scripts: [
+    { type: "sig", keyHash: stringToHex("allowance/reference-scripts/") },
+    { type: "before", slot: "0" },
+  ],
+};
 
-/** Where `owner`'s account pointers live. */
-export function pointerAddressOf(owner: string, networkId: number): string {
-  return serializeNativeScript(pointerScriptOf(owner), undefined, networkId).address;
-}
+const protocolCache = new Map<number, Protocol>();
 
-const accountCache = new Map<string, AccountScripts>();
-
-/** Every script, hash and address of one account. */
-export function deriveAccount(ref: AccountRef, networkId: number, blueprint?: Blueprint): AccountScripts {
-  checkAccountRef(ref);
-  const key = `${ref.seed.txHash}#${ref.seed.outputIndex}|${ref.owner}|${unitOf(ref.token)}|${networkId}`;
+/** The protocol's scripts, hashes and addresses on a network. */
+export function protocolOf(networkId: number, blueprint?: Blueprint): Protocol {
   if (!blueprint) {
-    const cached = accountCache.get(key);
+    const cached = protocolCache.get(networkId);
     if (cached) return cached;
   }
-  const owner = mConStr0([ref.owner]); // Credential.VerificationKey
-
-  // account(seed_utxo, wallet_token_name, admin)
-  const accountScript: PlutusScript = {
-    code: applyParamsToScript(
-      accountCode(blueprint),
-      [mConStr0([ref.seed.txHash, ref.seed.outputIndex]), WALLET_TOKEN_NAME, owner],
-      "Mesh",
-    ),
-    version: "V3",
-  };
+  // account: no parameters.
+  const accountScript: PlutusScript = { code: applyParamsToScript(accountCode(blueprint), [], "Mesh"), version: "V3" };
   const accountHash = resolveScriptHash(accountScript.code, "V3");
-
-  // allowances(wallet, wallet_token_name, owner)
+  // allowances(wallet): the account script's credential.
   const rulesScript: PlutusScript = {
-    code: applyParamsToScript(allowancesCode(blueprint), [mConStr1([accountHash]), WALLET_TOKEN_NAME, owner], "Mesh"),
+    code: applyParamsToScript(allowancesCode(blueprint), [mConStr1([accountHash])], "Mesh"),
     version: "V3",
   };
-  const depositScript = assetDepositAllowListScript({
-    wallet: { kind: "script", hash: accountHash },
-    walletTokenName: WALLET_TOKEN_NAME,
-    allowed: [[ref.token.policyId, [ref.token.assetName]]],
-  });
-
-  const derived: AccountScripts = {
+  const derived: Protocol = {
+    networkId,
     accountScript,
     accountHash,
     accountAddress: serializePlutusScript(accountScript, undefined, networkId).address,
     nftUnit: accountHash + WALLET_TOKEN_NAME,
     rulesScript,
     rulesHash: resolveScriptHash(rulesScript.code, "V3"),
-    depositScript,
-    depositHash: resolveScriptHash(depositScript.code, depositScript.version),
-    tokenUnit: unitOf(ref.token),
-    pointerScript: pointerScriptOf(ref.owner),
-    pointerAddress: pointerAddressOf(ref.owner, networkId),
+    referenceAddress: serializeNativeScript(REFERENCE_HOLDER_SCRIPT, undefined, networkId).address,
   };
-  if (!blueprint) accountCache.set(key, derived);
+  if (!blueprint) protocolCache.set(networkId, derived);
   return derived;
 }

@@ -2,9 +2,10 @@ import { deserializeDatum, serializeData, type UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import {
+  balanceOf,
   chargeStatus,
   findAccounts,
-  listNotices,
+  listAccounts,
   listReceipts,
   matchesPlan,
   merchantSubscriptions,
@@ -13,12 +14,14 @@ import {
 } from "./accounts.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import {
-  accountRefToData,
-  decodeAccountRef,
+  type AccountState,
+  accountKey,
   decodeReceipt,
+  decodeState,
   decodeTable,
   decodeWalletDatum,
   receiptToData,
+  stateToData,
   tableToData,
   walletDatumDataFor,
 } from "./codec.js";
@@ -27,14 +30,15 @@ import { availableNow, chargeWindow, nextState, periodEnd, spentThisPeriod } fro
 import {
   checkNewAllowance,
   checkPlan,
-  deriveAccount,
   deriveMerchant,
-  noticeAddressOf,
+  enterpriseAddressOf,
   planAllowance,
-  pointerAddressOf,
+  protocolOf,
+  REFERENCE_HOLDER_SCRIPT,
   testToken,
   unitOf,
 } from "./scripts.js";
+import { accountMinLovelace, attachedOr } from "./transactions.js";
 import type { AccountRef, Allowance, Plan } from "./types.js";
 
 // ------------------------------------------------------------------ periods
@@ -92,21 +96,22 @@ const plan: Plan = {
   merchant: {
     keyHash: MERCHANT_KEY,
     // Payments may go to any address: here, one the merchant key does not control.
-    address: noticeAddressOf("77".repeat(28), 0),
+    address: enterpriseAddressOf("77".repeat(28), 0),
     settingsSeed: { txHash: "22".repeat(32), outputIndex: 0 },
   },
   token: testToken(),
   price: 10_000_000n,
   interval: 300_000,
 };
-const ref: AccountRef = { seed: { txHash: "33".repeat(32), outputIndex: 1 }, owner: OWNER, token: testToken() };
+const ref: AccountRef = { seed: { txHash: "33".repeat(32), outputIndex: 1 } };
+const otherRef: AccountRef = { seed: { txHash: "33".repeat(32), outputIndex: 2 } };
 const START = 1_700_000_000_000;
 
 const subscription: Allowance = { ...planAllowance(plan, 0), anchor: START, period: 0, accSpend: 0n };
 const agentRow: Allowance = {
   label: "research-agent",
   spender: { kind: "key", hash: AGENT },
-  recipient: noticeAddressOf("88".repeat(28), 0),
+  recipient: enterpriseAddressOf("88".repeat(28), 0),
   token: testToken(),
   maxSpend: 50_000_000n,
   interval: 604_800_000,
@@ -124,16 +129,20 @@ describe("datum codec", () => {
     expect(decoded).toEqual(rows);
   });
 
-  it("round-trips an account reference and rejects anything else", () => {
-    expect(decodeAccountRef(serializeData(accountRefToData(ref)))).toEqual(ref);
-    expect(decodeAccountRef(serializeData(receiptToData({ account: "ab".repeat(28), label: "pro", period: 1 })))).toBeNull();
-    expect(decodeAccountRef("00")).toBeNull();
+  it("round-trips an account's state: owner, seed and table", () => {
+    for (const owner of [{ kind: "key", hash: OWNER }, { kind: "script", hash: AGENT }] as const) {
+      const state: AccountState = { owner, seed: ref.seed, allowances: [subscription, agentRow] };
+      expect(decodeState(deserializeDatum(serializeData(stateToData(state))), 0)).toEqual(state);
+    }
+    // A bare table is not a state.
+    expect(() => decodeState(deserializeDatum(serializeData(tableToData([subscription]))), 0)).toThrow();
   });
 
   it("round-trips a receipt", () => {
-    const receipt = { account: "ab".repeat(28), label: "pro", period: START + 300_000 };
+    const receipt = { account: ref.seed, label: "pro", period: START + 300_000 };
     expect(decodeReceipt(serializeData(receiptToData(receipt)))).toEqual(receipt);
-    expect(decodeReceipt(serializeData(accountRefToData(ref)))).toBeNull();
+    expect(decodeReceipt(serializeData(tableToData([subscription])))).toBeNull();
+    expect(decodeReceipt("00")).toBeNull();
   });
 });
 
@@ -151,29 +160,48 @@ function at(address: string, datumCbor: string, amount: UTxO["output"]["amount"]
   return { input: { txHash: "55".repeat(32), outputIndex: ix }, output: { address, amount, plutusData: datumCbor } };
 }
 
-function accountUtxo(rows: Allowance[], tusd = 30_000_000n, of: AccountRef = ref): UTxO {
-  const scripts = deriveAccount(of, 0);
-  return at(scripts.accountAddress, serializeData(walletDatumDataFor(scripts, rows)), [
-    { unit: "lovelace", quantity: "3000000" },
-    { unit: scripts.nftUnit, quantity: "1" },
-    { unit: unitOf(of.token), quantity: tusd.toString() },
-  ]);
+function accountUtxo(rows: Allowance[], tusd = 30_000_000n, of: AccountRef = ref, owner = OWNER, ix = 0): UTxO {
+  const p = protocolOf(0);
+  const state: AccountState = { owner: { kind: "key", hash: owner }, seed: of.seed, allowances: rows };
+  return at(
+    p.accountAddress,
+    serializeData(walletDatumDataFor(p, state)),
+    [
+      { unit: "lovelace", quantity: "3000000" },
+      { unit: p.nftUnit, quantity: "1" },
+      { unit: unitOf(testToken()), quantity: tusd.toString() },
+    ],
+    ix,
+  );
 }
 
 describe.skipIf(!hasBundledBlueprint())("account derivation and verification", () => {
-  it("derives the same scripts from the same reference", () => {
-    const a = deriveAccount(ref, 0);
-    const b = deriveAccount({ ...ref }, 0);
-    expect(a.accountAddress).toBe(b.accountAddress);
-    expect(a.rulesHash).toBe(b.rulesHash);
+  it("derives one protocol per network: the same scripts for every account", () => {
+    const a = protocolOf(0);
+    expect(protocolOf(0)).toBe(a);
+    expect(a.accountHash).toMatch(/^[0-9a-f]{56}$/);
+    expect(a.rulesHash).not.toBe(a.accountHash);
+    expect(a.nftUnit.startsWith(a.accountHash)).toBe(true);
+    // Mainnet has the same hashes at other addresses.
+    const main = protocolOf(1);
+    expect(main.accountHash).toBe(a.accountHash);
+    expect(main.rulesHash).toBe(a.rulesHash);
+    expect(main.accountAddress).not.toBe(a.accountAddress);
+    // Attached unless a reference output is given.
+    expect(attachedOr(a).account).toBe(a.accountScript);
+    expect(REFERENCE_HOLDER_SCRIPT).toMatchObject({ type: "all" });
   });
 
-  it("gives a different account for a different seed, owner or token", () => {
-    const base = deriveAccount(ref, 0);
-    expect(deriveAccount({ ...ref, seed: { ...ref.seed, outputIndex: 2 } }, 0).accountHash).not.toBe(base.accountHash);
-    expect(deriveAccount({ ...ref, owner: AGENT }, 0).accountHash).not.toBe(base.accountHash);
-    expect(deriveAccount({ ...ref, owner: AGENT }, 0).rulesHash).not.toBe(base.rulesHash);
-    expect(deriveAccount({ ...ref, token: { ...ref.token, assetName: "00" } }, 0).depositHash).not.toBe(base.depositHash);
+  it("sizes the account's lovelace for its largest state", () => {
+    const p = protocolOf(0);
+    const empty: AccountState = { owner: { kind: "key", hash: OWNER }, seed: ref.seed, allowances: [] };
+    const one = accountMinLovelace(p, { ...empty, allowances: [subscription] });
+    const two = accountMinLovelace(p, { ...empty, allowances: [subscription, agentRow] });
+    expect(accountMinLovelace(p, empty)).toBeLessThan(one);
+    expect(one).toBeLessThan(two);
+    // A charge fills in the period and the amount: the minimum already covers it.
+    const charged = { ...subscription, period: START + 300_000, accSpend: plan.price };
+    expect(accountMinLovelace(p, { ...empty, allowances: [charged] })).toBe(one);
   });
 
   it("turns a plan into a row charged by the merchant's keys and paid to its payout address", () => {
@@ -202,64 +230,78 @@ describe.skipIf(!hasBundledBlueprint())("account derivation and verification", (
     expect(() => checkNewAllowance(agentRow)).not.toThrow();
   });
 
-  it("accepts an account with exactly the expected rules", async () => {
+  it("reads an account at the shared address", async () => {
     const result = await verifyAccount(fakeFetcher([accountUtxo([subscription, agentRow])]), ref, 0);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.view.balance).toBe(30_000_000n);
+      expect(result.view.owner).toEqual({ kind: "key", hash: OWNER });
+      expect(balanceOf(result.view, testToken())).toBe(30_000_000n);
+      expect(result.view.balances).toEqual({ [unitOf(testToken())]: 30_000_000n });
       expect(result.view.allowances).toEqual([subscription, agentRow]);
       expect(planSubscriptions(result.view, plan, 0).map((s) => s.index)).toEqual([0]);
     }
   });
 
-  it("rejects an account whose rules are not the derived ones", async () => {
-    const scripts = deriveAccount(ref, 0);
-    const other = deriveAccount({ ...ref, owner: AGENT }, 0);
-    // The right address and NFT, but another owner's rule as the spender.
-    const forged = at(scripts.accountAddress, serializeData(walletDatumDataFor({ ...scripts, rulesHash: other.rulesHash }, [subscription])), [
-      { unit: "lovelace", quantity: "3000000" },
-      { unit: scripts.nftUnit, quantity: "1" },
-    ]);
-    expect(await verifyAccount(fakeFetcher([forged]), ref, 0)).toMatchObject({ ok: false, code: "RULES_MODIFIED" });
-    // No depositor rule: anyone could bloat the account.
-    const open = at(scripts.accountAddress, serializeData(walletDatumDataFor({ ...scripts, depositHash: other.depositHash }, [subscription])), [
-      { unit: "lovelace", quantity: "3000000" },
-      { unit: scripts.nftUnit, quantity: "1" },
-    ]);
-    expect(await verifyAccount(fakeFetcher([open]), ref, 0)).toMatchObject({ ok: false, code: "RULES_MODIFIED" });
+  it("ignores anything at the address that is not an account", async () => {
+    const p = protocolOf(0);
+    const state: AccountState = { owner: { kind: "key", hash: OWNER }, seed: ref.seed, allowances: [subscription] };
+    const datum = serializeData(walletDatumDataFor(p, state));
+    const nft = { unit: p.nftUnit, quantity: "1" };
+    const ada = { unit: "lovelace", quantity: "3000000" };
+    const other = "99".repeat(28);
+    const junk = [
+      // The right datum without the NFT: anyone can send that.
+      at(p.accountAddress, datum, [ada], 1),
+      // The NFT with another script as the spender rule, or as the deposit rule.
+      at(p.accountAddress, serializeData(walletDatumDataFor({ ...p, rulesHash: other }, state)), [ada, nft], 2),
+      at(
+        p.accountAddress,
+        serializeData({ alternative: 0, fields: [new Map([[p.rulesHash, stateToData(state)]]), new Map([[other, 0]])] } as never),
+        [ada, nft],
+        3,
+      ),
+      // The NFT with a state that cannot be read, or with no datum.
+      at(
+        p.accountAddress,
+        serializeData({ alternative: 0, fields: [new Map([[p.rulesHash, tableToData([subscription])]]), new Map([[p.rulesHash, 0]])] } as never),
+        [ada, nft],
+        4,
+      ),
+      at(p.accountAddress, "00", [ada, nft], 5),
+      // A look-alike somewhere else.
+      at(plan.merchant.address, datum, [ada, nft], 6),
+    ];
+    expect(await listAccounts(fakeFetcher(junk), 0)).toEqual([]);
+    expect(await verifyAccount(fakeFetcher(junk), ref, 0)).toMatchObject({ ok: false, code: "WALLET_NOT_FOUND" });
     expect(() => decodeWalletDatum("00")).toThrow();
+    // With a real one among them, only that one is listed.
+    const found = await listAccounts(fakeFetcher([...junk, accountUtxo([subscription])]), 0);
+    expect(found.map((a) => accountKey(a.ref))).toEqual([accountKey(ref)]);
   });
 
   it("reports a closed or missing account", async () => {
     expect(await verifyAccount(fakeFetcher([]), ref, 0)).toMatchObject({ ok: false, code: "WALLET_NOT_FOUND" });
+    expect(await verifyAccount(fakeFetcher([accountUtxo([subscription])]), otherRef, 0)).toMatchObject({ ok: false });
   });
 
-  it("finds an owner's accounts through pointers, once each, skipping junk", async () => {
-    const pointers = pointerAddressOf(OWNER, 0);
-    const pointer = serializeData(accountRefToData(ref));
-    const someoneElses = serializeData(accountRefToData({ ...ref, owner: AGENT }));
-    const found = await findAccounts(
-      fakeFetcher([accountUtxo([subscription]), at(pointers, pointer, undefined, 1), at(pointers, pointer, undefined, 2), at(pointers, "00", undefined, 3), at(pointers, someoneElses, undefined, 4)]),
-      OWNER,
-      0,
-    );
-    expect(found.map((a) => a.ref)).toEqual([ref]);
+  it("finds an owner's accounts by the owner the account names", async () => {
+    const fetcher = fakeFetcher([accountUtxo([subscription]), accountUtxo([agentRow], 5_000_000n, otherRef, AGENT, 1)]);
+    expect((await findAccounts(fetcher, OWNER, 0)).map((a) => a.ref)).toEqual([ref]);
+    expect((await findAccounts(fetcher, AGENT, 0)).map((a) => a.ref)).toEqual([otherRef]);
+    expect(await findAccounts(fetcher, MERCHANT_KEY, 0)).toEqual([]);
   });
 
-  it("lists a merchant's subscriptions from notices, verifying each account", async () => {
-    const notices = noticeAddressOf(MERCHANT_KEY, 0);
-    const closedRef = { ...ref, seed: { ...ref.seed, outputIndex: 9 } };
+  it("lists a merchant's subscriptions from the accounts themselves", async () => {
     const fetcher = fakeFetcher([
       accountUtxo([agentRow, subscription]),
-      at(notices, serializeData(accountRefToData(ref)), undefined, 1),
-      at(notices, serializeData(accountRefToData(ref)), undefined, 2), // a duplicate notice
-      at(notices, serializeData(accountRefToData(closedRef)), undefined, 3),
-      at(notices, "00", undefined, 4), // junk
+      accountUtxo([agentRow], 5_000_000n, otherRef, AGENT, 1), // an account with no row for this merchant
     ]);
-    expect(await listNotices(fetcher, { keyHash: MERCHANT_KEY }, 0)).toEqual([ref, closedRef]);
     const found = await merchantSubscriptions(fetcher, [plan], 0);
-    expect(found.subscriptions.map((s) => [s.index, s.plan.id])).toEqual([[1, "pro"]]);
-    expect(found.closed).toEqual([closedRef]);
+    expect(found.subscriptions.map((s) => [accountKey(s.account.ref), s.index, s.plan.id])).toEqual([[accountKey(ref), 1, "pro"]]);
+    expect(found.accounts.map((a) => a.ref)).toEqual([ref]);
+    expect((await merchantSubscriptions(fetcher, [], 0)).subscriptions).toEqual([]);
+    // Another price is another plan: the row does not match.
+    expect((await merchantSubscriptions(fetcher, [{ ...plan, price: plan.price + 1n }], 0)).subscriptions).toEqual([]);
   });
 
   it("charges the full price once per period, only with enough balance", () => {
@@ -273,7 +315,7 @@ describe.skipIf(!hasBundledBlueprint())("account derivation and verification", (
   });
 
   it("reads the receipts of the payments at an address", async () => {
-    const receipt = { account: deriveAccount(ref, 0).accountHash, label: "pro", period: START + 300_000 };
+    const receipt = { account: ref.seed, label: "pro", period: START + 300_000 };
     const address = plan.merchant.address;
     const found = await listReceipts(
       fakeFetcher([at(address, serializeData(receiptToData(receipt)), undefined, 1), at(address, "00", undefined, 2)]),

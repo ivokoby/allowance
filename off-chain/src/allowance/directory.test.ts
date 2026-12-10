@@ -12,14 +12,14 @@ import {
   readDirectory,
 } from "./directory.js";
 import { AllowanceError } from "./errors.js";
-import { noticeAddressOf, testToken } from "./scripts.js";
+import { enterpriseAddressOf, testToken } from "./scripts.js";
 
 const KEY = "11".repeat(28);
 const OTHER = "22".repeat(28);
 
 const profile: MerchantProfile = {
   name: "Atlas API",
-  merchant: { keyHash: KEY, address: noticeAddressOf(KEY, 0), settingsSeed: { txHash: "33".repeat(32), outputIndex: 0 } },
+  merchant: { keyHash: KEY, address: enterpriseAddressOf(KEY, 0), settingsSeed: { txHash: "33".repeat(32), outputIndex: 0 } },
   token: testToken(),
   plans: [
     { id: "weekly", title: "Weekly quota", description: "API access, settled weekly.", price: 25_000_000n, interval: 604_800_000, suggestedPeriods: 4 },

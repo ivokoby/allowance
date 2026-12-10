@@ -9,11 +9,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import type { IFetcher } from "@meshsdk/core";
 
-import { chargeStatus, merchantSubscriptions, subscriptionKey } from "./allowance/accounts.js";
+import { balanceOf, chargeStatus, listAccounts, merchantSubscriptions, subscriptionKey } from "./allowance/accounts.js";
 import { awaitTx, chainTime } from "./allowance/chain.js";
 import { accountKey } from "./allowance/codec.js";
 import { AllowanceError } from "./allowance/errors.js";
 import { readDirectory, profilePlans } from "./allowance/directory.js";
+import { protocolOf } from "./allowance/scripts.js";
 import { charge, payerIdentity, readChargeKeys, type TxContext } from "./allowance/transactions.js";
 import type { Plan } from "./allowance/types.js";
 
@@ -64,8 +65,8 @@ function loadRecord(path?: string): CollectorRecord {
 }
 
 /**
- * One pass: read the accounts that left a notice, verify each, and charge the
- * subscriptions that are due, one at a time (each charge waits for its
+ * One pass: read every open account, pick the rows that are subscriptions to
+ * one of `plans`, and charge those that are due, one at a time (each charge waits for its
  * confirmation, so the next one never reuses spent UTxOs: neither the
  * collector's own nor an account's, when it holds two due subscriptions).
  * Errors are logged and the pass goes on with the next subscription.
@@ -78,15 +79,9 @@ export async function collectOnce(options: CollectorOptions): Promise<{ charged:
 
   let charged = 0;
   let checked = 0;
-  // One collector may serve several merchants: read each one's notices.
-  const byMerchant = new Map<string, Plan[]>();
-  for (const plan of plans) {
-    const key = `${plan.merchant.keyHash}/${plan.merchant.settingsSeed.txHash}#${plan.merchant.settingsSeed.outputIndex}/${plan.merchant.address}`;
-    byMerchant.set(key, [...(byMerchant.get(key) ?? []), plan]);
-  }
-  const subscriptions = (
-    await Promise.all([...byMerchant.values()].map((own) => merchantSubscriptions(fetcher, own, networkId)))
-  ).flatMap((found) => found.subscriptions);
+  // One read of the account address serves every merchant and plan.
+  const accounts = await listAccounts(fetcher, networkId);
+  const { subscriptions } = await merchantSubscriptions(fetcher, plans, networkId, accounts);
   // An account changes with every charge: remember which ones this pass touched.
   const touched = new Set<string>();
   for (const subscription of subscriptions) {
@@ -96,17 +91,17 @@ export async function collectOnce(options: CollectorOptions): Promise<{ charged:
     const entry = (record.subscriptions[key] ??= { planId: plan.id, status: "new" });
     checked++;
     try {
-      const status = chargeStatus(row, account.balance, await chainTime(fetcher));
+      const status = chargeStatus(row, balanceOf(account, row.token), await chainTime(fetcher));
       if (!status.due) {
         entry.status = status.reason === "INSUFFICIENT_BALANCE" ? "payment-pending" : "active";
         continue;
       }
       if (touched.has(accountKey(account.ref))) continue; // next pass, on the account's new UTxO
-      const result = await charge(ctx, plan, account.ref, { anchor: row.anchor });
+      const result = await charge(ctx, plan, account.ref, { anchor: row.anchor, view: account });
       await result.built.sign();
       await result.built.submit();
       touched.add(accountKey(account.ref));
-      await awaitTx(fetcher, result.built.txHash, { address: account.scripts.accountAddress });
+      await awaitTx(fetcher, result.built.txHash, { address: protocolOf(networkId).accountAddress });
       charged++;
       entry.status = "active";
       entry.lastCharge = { txHash: result.built.txHash, at: Date.now(), amount: result.amount.toString() };

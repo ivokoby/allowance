@@ -1,6 +1,5 @@
-// Datum and redeemer encoding and decoding: the account's table of allowances,
-// the receipt of a charge, and the account reference used in notices and
-// pointers.
+// Datum and redeemer encoding and decoding: an account's state (its owner,
+// its seed and its table of allowances) and the receipt of a charge.
 
 import {
   type Data,
@@ -8,6 +7,8 @@ import {
   hexToString,
   mConStr0,
   mConStr1,
+  mConStr2,
+  mConStr3,
   pubKeyAddress,
   scriptAddress,
   serializeAddressObj,
@@ -15,8 +16,8 @@ import {
 } from "@meshsdk/core";
 import { addressToData, type WalletDatum, walletDatumToData } from "@contracts-library/meshjs";
 
-import type { AccountScripts } from "./scripts.js";
-import type { AccountRef, Allowance, Receipt, Spender } from "./types.js";
+import type { Protocol } from "./scripts.js";
+import type { AccountRef, Allowance, OutRef, Owner, Receipt, Spender } from "./types.js";
 
 // Plutus data as `deserializeDatum` returns it.
 export type Json = {
@@ -140,22 +141,62 @@ export function decodeTable(j: Json, networkId: number): Allowance[] {
   return j.list.map((row) => decodeAllowance(row, networkId));
 }
 
-/** The rule's redeemers: `Manage` and `Charge { index }`. */
-export const manageAction = (): Data => mConStr0([]);
-export const chargeAction = (index: number): Data => mConStr1([index]);
+// ------------------------------------------------------------ account state
+
+/** What the rule keeps for one account, under its own hash in the account datum. */
+export interface AccountState {
+  owner: Owner;
+  seed: OutRef;
+  allowances: Allowance[];
+}
+
+const outRefToData = (ref: OutRef): Data => mConStr0([ref.txHash, ref.outputIndex]);
+
+function decodeOutRef(j: Json | undefined): OutRef {
+  if (constr(j) !== 0 || j?.fields?.length !== 2) throw new Error("not an output reference");
+  const txHash = bytes(j.fields[0], "transaction id");
+  if (txHash.length !== 64) throw new Error("not a transaction id");
+  return { txHash, outputIndex: safeInt(j.fields[1], "output index") };
+}
+
+const ownerToData = (owner: Owner): Data => (owner.kind === "key" ? mConStr0([owner.hash]) : mConStr1([owner.hash]));
+
+function decodeOwner(j: Json | undefined): Owner {
+  const tag = constr(j);
+  const hash = bytes(j?.fields?.[0], "owner");
+  if (j?.fields?.length !== 1 || (tag !== 0 && tag !== 1) || hash.length !== 56) throw new Error("not an owner");
+  return { kind: tag === 0 ? "key" : "script", hash };
+}
+
+/** `AccountState { owner, seed, table }` as Plutus data. */
+export function stateToData(state: AccountState): Data {
+  return mConStr0([ownerToData(state.owner), outRefToData(state.seed), tableToData(state.allowances)]);
+}
+
+export function decodeState(j: Json, networkId: number): AccountState {
+  const f = j.fields ?? [];
+  if (constr(j) !== 0 || f.length !== 3) throw new Error("not an account state");
+  return { owner: decodeOwner(f[0]), seed: decodeOutRef(f[1]), allowances: decodeTable(f[2]!, networkId) };
+}
+
+/** The rule's redeemers: `Open`, `Manage`, `Charge { index }` and `TopUp`. */
+export const openAction = (): Data => mConStr0([]);
+export const manageAction = (): Data => mConStr1([]);
+export const chargeAction = (index: number): Data => mConStr2([index]);
+export const topUpAction = (): Data => mConStr3([]);
 
 // ---------------------------------------------------------- wallet datum
 
-/** The wallet datum of an account with the given table. */
-export function walletDatumFor(scripts: AccountScripts, rows: Allowance[]): WalletDatum {
+/** The wallet datum of an account in the given state. */
+export function walletDatumFor(protocol: Protocol, state: AccountState): WalletDatum {
   return {
-    spenders: [{ scriptHash: scripts.rulesHash, data: tableToData(rows) }],
-    depositors: [{ scriptHash: scripts.depositHash, data: 0 }],
+    spenders: [{ scriptHash: protocol.rulesHash, data: stateToData(state) }],
+    depositors: [{ scriptHash: protocol.rulesHash, data: 0 }],
   };
 }
 
-export function walletDatumDataFor(scripts: AccountScripts, rows: Allowance[]): Data {
-  return walletDatumToData(walletDatumFor(scripts, rows));
+export function walletDatumDataFor(protocol: Protocol, state: AccountState): Data {
+  return walletDatumToData(walletDatumFor(protocol, state));
 }
 
 /** A wallet datum read back: the two maps, keys in order, and their data. */
@@ -179,14 +220,14 @@ export function decodeWalletDatum(cbor: string): DecodedWalletDatum {
   return { spenders: decodeMap(json.fields[0]), depositors: decodeMap(json.fields[1]) };
 }
 
-/** The stateless marker (`0`) the library's rules store. */
+/** The stateless marker (`0`) a rule with no state of its own stores. */
 export const isZero = (j: Json): boolean => isInt(j.int) && BigInt(j.int) === 0n;
 
 // ---------------------------------------------------------------- receipt
 
-/** `Receipt { wallet, label, period }` as Plutus data. */
+/** `Receipt { account, label, period }` as Plutus data. */
 export function receiptToData(receipt: Receipt): Data {
-  return mConStr0([receipt.account, stringToHex(receipt.label), receipt.period]);
+  return mConStr0([outRefToData(receipt.account), stringToHex(receipt.label), receipt.period]);
 }
 
 /** Decode a receipt; null when the datum is not one. */
@@ -195,55 +236,14 @@ export function decodeReceipt(cbor: string): Receipt | null {
     const j = deserializeDatum<Json>(cbor);
     const f = j.fields ?? [];
     if (constr(j) !== 0 || f.length !== 3) return null;
-    const account = bytes(f[0], "account");
-    if (account.length !== 56) return null;
-    return { account, label: text(f[1], "label"), period: safeInt(f[2], "period") };
-  } catch {
-    return null;
-  }
-}
-
-// ------------------------------------------------------ account reference
-
-/** Version of the account reference format. */
-export const ACCOUNT_REF_VERSION = 2;
-
-/**
- * An account reference as a datum:
- * `Constr 0 [version, seed_tx, seed_index, owner, token_policy, token_name]`.
- * It is what a notice (at a merchant's notice address) and a pointer (at the
- * owner's pointer address) carry. It is only a hint: readers always re-derive
- * the account from it and check what is on chain.
- */
-export function accountRefToData(ref: AccountRef): Data {
-  return mConStr0([
-    ACCOUNT_REF_VERSION,
-    ref.seed.txHash,
-    ref.seed.outputIndex,
-    ref.owner,
-    ref.token.policyId,
-    ref.token.assetName,
-  ]);
-}
-
-/** Decode an account reference; null when the datum is not one we understand. */
-export function decodeAccountRef(cbor: string): AccountRef | null {
-  try {
-    const j = deserializeDatum<Json>(cbor);
-    const f = j.fields ?? [];
-    if (constr(j) !== 0 || f.length !== 6) return null;
-    if (safeInt(f[0], "version") !== ACCOUNT_REF_VERSION) return null;
-    const ref: AccountRef = {
-      seed: { txHash: bytes(f[1], "seed"), outputIndex: safeInt(f[2], "seed index") },
-      owner: bytes(f[3], "owner"),
-      token: { policyId: bytes(f[4], "token policy"), assetName: bytes(f[5], "token name") },
-    };
-    if (ref.seed.txHash.length !== 64 || ref.owner.length !== 56 || ref.token.policyId.length !== 56) return null;
-    return ref;
+    return { account: decodeOutRef(f[0]), label: text(f[1], "label"), period: safeInt(f[2], "period") };
   } catch {
     return null;
   }
 }
 
 /** The key that identifies an account everywhere: its seed, `txHash#index`. */
-export const accountKey = (ref: Pick<AccountRef, "seed">): string => `${ref.seed.txHash}#${ref.seed.outputIndex}`;
+export const accountKey = (ref: AccountRef | OutRef): string => {
+  const seed = "seed" in ref ? ref.seed : ref;
+  return `${seed.txHash}#${seed.outputIndex}`;
+};

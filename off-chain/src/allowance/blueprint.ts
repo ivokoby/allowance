@@ -34,17 +34,17 @@ function codeOf(name: string, blueprint: Blueprint | null): string {
   return validator.compiledCode;
 }
 
-/** The unparameterised compiled code of the `account` validator. */
+/** The compiled code of the `account` validator (it has no parameters). */
 export function accountCode(blueprint: Blueprint | null = bundledBlueprint): string {
   return codeOf("account", blueprint);
 }
 
-/** The unparameterised compiled code of the `allowances` rule. */
+/** The compiled code of the `allowances` rule, before its parameter (the account script) is applied. */
 export function allowancesCode(blueprint: Blueprint | null = bundledBlueprint): string {
   return codeOf("allowances", blueprint);
 }
 
-/** Hashes of the unparameterised validators, for reference in a deployment file. */
+/** Hashes of the validators as the blueprint lists them (the rule's is before its parameter is applied). */
 export function blueprintHashes(blueprint: Blueprint | null = bundledBlueprint): Record<string, string> {
   const hashes: Record<string, string> = {};
   for (const name of ["account", "allowances"]) {

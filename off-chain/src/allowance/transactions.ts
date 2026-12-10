@@ -35,19 +35,19 @@ import {
   registerWithdrawalScript,
   settingsDatumToData,
   SETTINGS_TOKEN_NAME,
-  walletCloseParts,
+  walletBurnRedeemer,
+  walletCloseRedeemer,
   walletConfigToData,
-  walletDepositParts,
+  walletDepositRedeemer,
   walletMintRedeemer,
   walletSpendRedeemer,
 } from "@contracts-library/meshjs";
 
 import {
   type AccountView,
+  balanceOf,
   chargeStatus,
   findAccounts,
-  listNotices,
-  listPointers,
   listReceipts,
   loadAccount,
   planSubscriptions,
@@ -56,26 +56,25 @@ import {
 } from "./accounts.js";
 import { chainTime, paymentKeyHash, quantityOf, withInlineDatumOnly } from "./chain.js";
 import {
-  accountKey,
-  accountRefToData,
+  type AccountState,
   chargeAction,
   type Json,
   manageAction,
+  openAction,
   receiptToData,
+  topUpAction,
   walletDatumDataFor,
-  walletDatumFor,
 } from "./codec.js";
 import { checkProfile, type MerchantProfile, publishProfileParts } from "./directory.js";
 import { AllowanceError, wrapBuildError } from "./errors.js";
 import { availableNow, chargeWindow, nextState } from "./period.js";
 import {
-  type AccountScripts,
   checkNewAllowance,
-  deriveAccount,
   deriveMerchant,
   MAX_ALLOWANCES,
-  noticeAddressOf,
   planAllowance,
+  type Protocol,
+  protocolOf,
   SETTINGS_APPLY_DELAY,
   TEST_TOKEN_NAME,
   TEST_TOKEN_SCRIPT,
@@ -102,7 +101,7 @@ export const GRANT_TTL_MS = 540_000;
 /** Lovelace per byte of UTxO the ledger requires (`coinsPerUTxOByte`). */
 const COINS_PER_UTXO_BYTE = 4_310;
 
-/** Never spend UTxOs that carry a datum (notices, receipts, pointers): only plain funds pay. */
+/** Never spend UTxOs that carry a datum (receipts of payments): only plain funds pay. */
 const plainFunds = (utxo: { datum?: unknown }) => utxo.datum === undefined;
 
 function fetcherOf(ctx: TxContext) {
@@ -380,25 +379,118 @@ export async function applyChargeKeys(
   return build(ctx, "apply the new charging keys", parts);
 }
 
-// ------------------------------------------------------- account: create
+// -------------------------------------------------------------- protocol
 
+/** A Plutus script as a transaction part takes it: attached, or by reference. */
+type ScriptSource = Parameters<typeof spend.plutus>[0]["script"];
+
+/** The protocol's scripts as transactions use them. */
+export interface Scripts {
+  protocol: Protocol;
+  account: ScriptSource;
+  rules: ScriptSource;
+}
+
+/** The outputs that store the protocol's scripts on chain, when they exist. */
+export interface ReferenceScripts {
+  account?: UTxO;
+  rules?: UTxO;
+}
+
+const referenceCache = new Map<string, ReferenceScripts>();
 
 /**
- * Lovelace an account UTxO must hold for `rows`. Computed for the largest
- * state each row can reach, so a charge (which makes the datum a few bytes
- * bigger) never needs to bring lovelace along. Rounded up to 0.1 ADA.
+ * Find the protocol's reference scripts: the outputs at the reference address
+ * that hold exactly the account script and the rule. They can never be spent,
+ * so a complete answer is remembered.
  */
-export function accountMinLovelace(scripts: AccountScripts, rows: Allowance[]): bigint {
-  const widest = rows.map((row) => ({
+export async function findReferenceScripts(ctx: TxContext): Promise<ReferenceScripts> {
+  const protocol = protocolOf(networkIdOf(ctx));
+  const cached = referenceCache.get(protocol.referenceAddress);
+  if (cached) return cached;
+  const utxos = await fetcherOf(ctx).fetchAddressUTxOs(protocol.referenceAddress);
+  const holding = (hash: string) => utxos.find((u) => u.output.scriptHash === hash && u.output.scriptRef);
+  const found: ReferenceScripts = { account: holding(protocol.accountHash), rules: holding(protocol.rulesHash) };
+  if (found.account && found.rules) referenceCache.set(protocol.referenceAddress, found);
+  return found;
+}
+
+/** Forget the remembered reference scripts (a local devnet that was reset). */
+export function forgetReferenceScripts(): void {
+  referenceCache.clear();
+}
+
+/**
+ * The scripts to build with: by reference when they are stored on chain (a
+ * transaction then carries a pointer instead of the script), attached otherwise.
+ */
+export async function scriptsFor(ctx: TxContext): Promise<Scripts> {
+  const protocol = protocolOf(networkIdOf(ctx));
+  let refs: ReferenceScripts = {};
+  try {
+    refs = await findReferenceScripts(ctx);
+  } catch {
+    // could not look: attach the scripts
+  }
+  return attachedOr(protocol, refs);
+}
+
+/** The scripts, attached unless a reference output is given. */
+export function attachedOr(protocol: Protocol, refs: ReferenceScripts = {}): Scripts {
+  return {
+    protocol,
+    account: refs.account ? { reference: refs.account } : protocol.accountScript,
+    rules: refs.rules ? { reference: refs.rules } : protocol.rulesScript,
+  };
+}
+
+/**
+ * Store one of the protocol's scripts on chain, at the reference address,
+ * where nobody can spend it. Done once per network, by anyone.
+ */
+export async function publishReferenceScript(ctx: TxContext, which: "account" | "rules"): Promise<BuiltTx> {
+  const protocol = protocolOf(networkIdOf(ctx));
+  return build(ctx, "store the script on chain", [
+    output({
+      address: protocol.referenceAddress,
+      value: {},
+      scriptRef: which === "account" ? protocol.accountScript : protocol.rulesScript,
+    }),
+  ]);
+}
+
+/**
+ * Register the rule's stake credential, which lets it run as a withdrawal.
+ * Done once per network, by anyone; it can never be undone.
+ */
+export async function registerRules(ctx: TxContext): Promise<BuiltTx> {
+  const protocol = protocolOf(networkIdOf(ctx));
+  return build(ctx, "register the allowances rule", [registerWithdrawalScript(protocol.rulesScript)]);
+}
+
+// ------------------------------------------------------- account: create
+
+/**
+ * Lovelace an account UTxO must hold in `state`. Computed for the largest
+ * state each row can reach and for any amount of each token, so a charge
+ * (which makes the datum a few bytes bigger and must leave the lovelace as it
+ * is) always fits. Rounded up to 0.1 ADA.
+ */
+export function accountMinLovelace(protocol: Protocol, state: AccountState, units: string[] = []): bigint {
+  const widest = state.allowances.map((row) => ({
     ...row,
     period: 9_999_999_999_999,
     accSpend: row.maxSpend > row.accSpend ? row.maxSpend : row.accSpend,
   }));
+  const value: Record<string, bigint> = { [protocol.nftUnit]: 1n };
+  for (const unit of [...units, ...state.allowances.map((row) => unitOf(row.token))]) {
+    if (unit !== "lovelace") value[unit] = 2n ** 62n;
+  }
   const min = minCoin(
     output({
-      address: scripts.accountAddress,
-      value: { [scripts.nftUnit]: 1n, [scripts.tokenUnit]: 2n ** 62n },
-      datum: { type: "inline", data: walletDatumDataFor(scripts, widest) },
+      address: protocol.accountAddress,
+      value,
+      datum: { type: "inline", data: walletDatumDataFor(protocol, { ...state, allowances: widest }) },
     }),
     { coinsPerUtxoSize: COINS_PER_UTXO_BYTE },
   );
@@ -418,54 +510,41 @@ function checkTtl(ttlMs: number) {
   }
 }
 
-/** One notice per merchant admin key, leaving out those that already have one for this account. */
-async function noticesFor(ctx: TxContext, ref: AccountRef, notify: string[], isNew: boolean): Promise<PartEntry[]> {
-  const parts: PartEntry[] = [];
-  for (const keyHash of new Set(notify)) {
-    if (!isNew) {
-      try {
-        const known = await listNotices(fetcherOf(ctx), { keyHash }, networkIdOf(ctx));
-        if (known.some((n) => accountKey(n) === accountKey(ref))) continue;
-      } catch {
-        // could not check: leave a notice anyway
-      }
-    }
-    parts.push(noticePart(ref, keyHash, networkIdOf(ctx)));
-  }
-  return parts;
-}
+const stateOf = (view: AccountView, rows: Allowance[] = view.allowances): AccountState => ({
+  owner: view.owner,
+  seed: view.ref.seed,
+  allowances: rows,
+});
 
-/** The output that tells a merchant about an account. */
-export function noticePart(ref: AccountRef, merchantKeyHash: string, networkId: number): PartEntry {
-  return output({
-    address: noticeAddressOf(merchantKeyHash, networkId),
-    value: {},
-    datum: { type: "inline", data: accountRefToData(ref) },
-  });
+/** The key that signs for an account's owner. */
+function ownerKey(owner: AccountView["owner"]): string {
+  if (owner.kind !== "key") {
+    throw new AllowanceError("WRONG_PAYER", "This account is owned by a script; build its transactions with that script");
+  }
+  return owner.hash;
 }
 
 /**
  * Open an account: spend one of the owner's UTxOs as the seed, mint the
- * account NFT, register its two rules (their `publish` handlers run), lock
- * `deposit` tokens in it with its first allowances, and leave a pointer at the
- * owner's pointer address so the account can be found from any device.
- * `notify` lists the admin keys of the merchants to tell about it.
+ * account NFT and lock the deposit in it with its first allowances. Nothing
+ * is registered and nothing else is paid: the scripts are shared.
  */
 export async function openAccount(
   ctx: TxContext,
   options: {
-    token: TokenRef;
+    /** The token of the first deposit, and how much of it. */
+    token?: TokenRef;
     deposit?: bigint;
     allowances?: NewAllowance[];
-    notify?: string[];
     now?: number;
     ttlMs?: number;
-  },
-): Promise<{ built: BuiltTx; ref: AccountRef; scripts: AccountScripts; rows: Allowance[] }> {
+  } = {},
+): Promise<{ built: BuiltTx; ref: AccountRef; rows: Allowance[] }> {
   const ttlMs = options.ttlMs ?? GRANT_TTL_MS;
   checkTtl(ttlMs);
   const deposit = options.deposit ?? 0n;
   if (deposit < 0n) throw new AllowanceError("INVALID_INPUT", "deposit cannot be negative");
+  if (deposit > 0n && !options.token) throw new AllowanceError("INVALID_INPUT", "Say which token the deposit is in");
   const entries = options.allowances ?? [];
   entries.forEach(checkNewAllowance);
   if (entries.length > MAX_ALLOWANCES) throw new AllowanceError("INVALID_INPUT", `An account holds at most ${MAX_ALLOWANCES} allowances`);
@@ -474,110 +553,121 @@ export async function openAccount(
   const owner = paymentKeyHash(changeAddress);
   const seed = utxos.find(plainFunds);
   if (!seed) throw new AllowanceError("INSUFFICIENT_BALANCE", "The wallet has no UTxO to create an account from");
-  const have = utxos.filter(plainFunds).reduce((sum, u) => sum + (u.value[unitOf(options.token)] ?? 0n), 0n);
-  if (have < deposit) {
-    throw new AllowanceError("INSUFFICIENT_BALANCE", `The wallet holds ${have} token units; the deposit needs ${deposit}`);
+  if (deposit > 0n) {
+    const unit = unitOf(options.token!);
+    const have = utxos.filter(plainFunds).reduce((sum, u) => sum + (u.value[unit] ?? 0n), 0n);
+    if (have < deposit) {
+      throw new AllowanceError("INSUFFICIENT_BALANCE", `The wallet holds ${have} token units; the deposit needs ${deposit}`);
+    }
   }
 
   // New rows start at the beginning of the current slot, from the chain's
   // clock (the rule checks it against the transaction's upper bound).
   const anchor = await slotNow(ctx, options.now);
   const rows = entries.map((row) => freshRow(row, anchor));
-  const ref: AccountRef = { seed: { txHash: seed.txHash, outputIndex: seed.outputIndex }, owner, token: options.token };
-  const scripts = deriveAccount(ref, networkIdOf(ctx));
-  const parts = [
-    ...openAccountParts(scripts, ref, rows, deposit, seed, { until: anchor + ttlMs }),
-    ...(await noticesFor(ctx, ref, options.notify ?? [], true)),
-  ];
-  return { built: await build(ctx, "open the account", parts), ref, scripts, rows };
+  const ref: AccountRef = { seed: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
+  const state: AccountState = { owner: { kind: "key", hash: owner }, seed: ref.seed, allowances: rows };
+  const deposits: Record<string, bigint> = deposit > 0n ? { [unitOf(options.token!)]: deposit } : {};
+  const parts = openAccountParts(await scriptsFor(ctx), state, deposits, seed, { until: anchor + ttlMs });
+  return { built: await build(ctx, "open the account", parts), ref, rows };
 }
 
-/** The parts that open an account, as given: nothing is checked here. */
+/** The parts that open an account in `state`, as given: nothing is checked here. */
 export function openAccountParts(
-  scripts: AccountScripts,
-  ref: AccountRef,
-  rows: Allowance[],
-  deposit: bigint,
+  scripts: Scripts,
+  state: AccountState,
+  deposits: Record<string, bigint>,
   seed: Parameters<typeof spend.pubKey>[0]["utxo"],
-  options: { until: number },
+  options: { until: number; signer?: string; lovelace?: bigint },
 ): PartEntry[] {
-  const value: Record<string, bigint> = { lovelace: accountMinLovelace(scripts, rows), [scripts.nftUnit]: 1n };
-  if (deposit > 0n) value[scripts.tokenUnit] = deposit;
+  const { protocol } = scripts;
+  const value: Record<string, bigint> = {
+    lovelace: options.lovelace ?? accountMinLovelace(protocol, state, Object.keys(deposits)),
+    [protocol.nftUnit]: 1n,
+  };
+  for (const [unit, quantity] of Object.entries(deposits)) if (quantity > 0n) value[unit] = quantity;
   return [
-    guard.pubKey({ keyHash: ref.owner }),
-    [scripts.rulesScript, scripts.depositScript].map(registerWithdrawalScript),
+    guard.pubKey({ keyHash: options.signer ?? state.owner.hash }),
     mint.plutus({
-      script: scripts.accountScript,
+      script: scripts.account,
       redeemer: { data: (tx) => walletMintRedeemer(tx.output("wallet")) },
       assets: { [WALLET_TOKEN_NAME]: 1n },
     }),
+    // The rule checks the account's first state.
+    withdrawal.plutus({ script: scripts.rules, redeemer: { data: openAction() }, amount: 0n }),
     spend.pubKey({ utxo: seed }) as PartEntry,
     output({
       label: "wallet",
-      address: scripts.accountAddress,
+      address: protocol.accountAddress,
       value,
-      datum: { type: "inline", data: walletDatumDataFor(scripts, rows) },
+      datum: { type: "inline", data: walletDatumDataFor(protocol, state) },
     }),
-    // The pointer: only the owner can spend it, and it comes back on close.
-    output({ address: scripts.pointerAddress, value: {}, datum: { type: "inline", data: accountRefToData(ref) } }),
     validity({ until: options.until }),
   ];
 }
 
 // ------------------------------------------------- account: owner actions
 
-/** The account UTxO's assets with its lovelace and token balance replaced. */
-function accountValue(view: AccountView, lovelace: bigint, tokens: bigint): Asset[] {
-  const others = view.utxo.output.amount.filter((a) => a.unit !== "lovelace" && a.unit !== view.scripts.tokenUnit);
-  const value: Asset[] = [{ unit: "lovelace", quantity: lovelace.toString() }, ...others];
-  if (tokens > 0n) value.push({ unit: view.scripts.tokenUnit, quantity: tokens.toString() });
+/** The account UTxO's assets: its NFT, `lovelace` and `balances`. */
+function accountValue(scripts: Scripts, lovelace: bigint, balances: Record<string, bigint>): Asset[] {
+  const value: Asset[] = [
+    { unit: "lovelace", quantity: lovelace.toString() },
+    { unit: scripts.protocol.nftUnit, quantity: "1" },
+  ];
+  for (const [unit, quantity] of Object.entries(balances)) {
+    if (quantity > 0n) value.push({ unit, quantity: quantity.toString() });
+  }
   return value;
 }
 
 /**
  * The parts of an owner's `Manage` spend, as given: the account continues with
- * `rows`, `lovelace` and `tokens` (defaults: what it has now).
+ * `rows`, `lovelace` and `balances` (defaults: what it has now).
  */
 export function manageParts(p: {
+  scripts: Scripts;
   view: AccountView;
   rows: Allowance[];
   lovelace?: bigint;
-  tokens?: bigint;
+  balances?: Record<string, bigint>;
   /** Upper validity bound; needed when a row is added. */
   until?: number;
   /** Who signs as the owner (default: the account's owner). */
   signer?: string;
+  /** Write this state instead of the honest one (for tests). */
+  state?: AccountState;
 }): PartEntry[] {
-  const { view } = p;
+  const { view, scripts } = p;
   return [
-    guard.pubKey({ keyHash: p.signer ?? view.ref.owner }),
-    withdrawal.plutus({ script: view.scripts.rulesScript, redeemer: { data: manageAction() }, amount: 0n }),
+    guard.pubKey({ keyHash: p.signer ?? view.owner.hash }),
+    withdrawal.plutus({ script: scripts.rules, redeemer: { data: manageAction() }, amount: 0n }),
     p.until !== undefined && validity({ until: p.until }),
-    spend.plutus({ utxo: view.utxo, script: view.scripts.accountScript, redeemer: { data: walletSpendRedeemer() } }),
+    spend.plutus({ utxo: view.utxo, script: scripts.account, redeemer: { data: walletSpendRedeemer() } }),
     output({
       label: "wallet",
       address: view.utxo.output.address,
-      value: accountValue(view, p.lovelace ?? view.lovelace, p.tokens ?? view.balance),
-      datum: { type: "inline", data: walletDatumDataFor(view.scripts, p.rows) },
+      value: accountValue(scripts, p.lovelace ?? view.lovelace, p.balances ?? view.balances),
+      datum: { type: "inline", data: walletDatumDataFor(scripts.protocol, p.state ?? stateOf(view, p.rows)) },
     }),
   ];
 }
 
 async function ownedAccount(ctx: TxContext, ref: AccountRef): Promise<AccountView> {
   const payer = await payerIdentity(ctx);
-  if (payer.keyHash !== ref.owner) throw new AllowanceError("WRONG_PAYER", "Only the account's owner can do this");
-  return loadAccount(fetcherOf(ctx), ref, networkIdOf(ctx));
+  const view = await loadAccount(fetcherOf(ctx), ref, networkIdOf(ctx));
+  if (payer.keyHash !== ownerKey(view.owner)) throw new AllowanceError("WRONG_PAYER", "Only the account's owner can do this");
+  return view;
 }
 
 /**
- * Add allowances to an account. One signature by the owner; no new deposits,
- * no new scripts. Each new row starts now unless it names a later `anchor`.
+ * Add allowances to an account, and optionally funds, with one signature by
+ * the owner. Each new row starts now unless it names a later `anchor`.
  */
 export async function addAllowances(
   ctx: TxContext,
   ref: AccountRef,
   entries: NewAllowance[],
-  options: { notify?: string[]; now?: number; ttlMs?: number } = {},
+  options: { deposit?: { token: TokenRef; amount: bigint }; now?: number; ttlMs?: number } = {},
 ): Promise<{ built: BuiltTx; rows: Allowance[]; view: AccountView }> {
   const ttlMs = options.ttlMs ?? GRANT_TTL_MS;
   checkTtl(ttlMs);
@@ -585,9 +675,6 @@ export async function addAllowances(
   entries.forEach(checkNewAllowance);
   const view = await ownedAccount(ctx, ref);
   for (const entry of entries) {
-    if (unitOf(entry.token) !== view.scripts.tokenUnit) {
-      throw new AllowanceError("INVALID_INPUT", "This account holds another token than the one the allowance is in");
-    }
     if (view.allowances.some((row) => sameTerms(row, entry))) {
       throw new AllowanceError("ALREADY_SUBSCRIBED", `The account already has the allowance "${entry.label}"`);
     }
@@ -595,14 +682,24 @@ export async function addAllowances(
   if (view.allowances.length + entries.length > MAX_ALLOWANCES) {
     throw new AllowanceError("INVALID_INPUT", `An account holds at most ${MAX_ALLOWANCES} allowances`);
   }
+  const balances = { ...view.balances };
+  if (options.deposit && options.deposit.amount > 0n) {
+    const unit = unitOf(options.deposit.token);
+    balances[unit] = (balances[unit] ?? 0n) + options.deposit.amount;
+  }
   const anchor = await slotNow(ctx, options.now);
   const rows = [...view.allowances, ...entries.map((row) => freshRow(row, anchor))];
+  const scripts = await scriptsFor(ctx);
   // A bigger table needs a bigger UTxO: the owner brings the difference.
-  const min = accountMinLovelace(view.scripts, rows);
-  const parts = [
-    ...manageParts({ view, rows, lovelace: view.lovelace > min ? view.lovelace : min, until: anchor + ttlMs }),
-    ...(await noticesFor(ctx, ref, options.notify ?? [], false)),
-  ];
+  const min = accountMinLovelace(scripts.protocol, stateOf(view, rows), Object.keys(balances));
+  const parts = manageParts({
+    scripts,
+    view,
+    rows,
+    balances,
+    lovelace: view.lovelace > min ? view.lovelace : min,
+    until: anchor + ttlMs,
+  });
   return { built: await build(ctx, "add the allowance", parts), rows, view };
 }
 
@@ -620,116 +717,131 @@ export async function removeAllowances(
     throw new AllowanceError("ALLOWANCE_NOT_FOUND", "The account has no such allowance");
   }
   const rows = view.allowances.filter((_, i) => !indexes.includes(i));
-  const min = accountMinLovelace(view.scripts, rows);
-  const parts = manageParts({ view, rows, lovelace: view.lovelace < min ? view.lovelace : min });
+  const scripts = await scriptsFor(ctx);
+  const min = accountMinLovelace(scripts.protocol, stateOf(view, rows), Object.keys(view.balances));
+  const parts = manageParts({ scripts, view, rows, lovelace: view.lovelace < min ? view.lovelace : min });
   return { built: await build(ctx, "remove the allowance", parts), rows, view };
 }
 
-/** Take `amount` of the token out of the account, back to its owner. */
-export async function withdraw(ctx: TxContext, ref: AccountRef, amount: bigint): Promise<BuiltTx> {
+/** Take `amount` of `token` out of the account, back to its owner. */
+export async function withdraw(ctx: TxContext, ref: AccountRef, token: TokenRef, amount: bigint): Promise<BuiltTx> {
   if (!(amount > 0n)) throw new AllowanceError("INVALID_INPUT", "amount must be positive");
   const view = await ownedAccount(ctx, ref);
-  if (amount > view.balance) throw new AllowanceError("INSUFFICIENT_BALANCE", `The account holds ${view.balance} units`);
-  return build(ctx, "withdraw", manageParts({ view, rows: view.allowances, tokens: view.balance - amount }));
-}
-
-/** Add `amount` of the account's token to it. Anyone may pay. */
-export async function deposit(ctx: TxContext, ref: AccountRef, amount: bigint): Promise<BuiltTx> {
-  if (!(amount > 0n)) throw new AllowanceError("INVALID_INPUT", "amount must be positive");
-  const view = await loadAccount(fetcherOf(ctx), ref, networkIdOf(ctx));
-  return build(ctx, "add funds", depositParts(view, [{ unit: view.scripts.tokenUnit, quantity: amount.toString() }]));
-}
-
-/** The parts of a deposit of `assets`, as given (the deposit rule decides). */
-export function depositParts(view: AccountView, assets: Asset[]): PartEntry[] {
-  return walletDepositParts({
-    script: view.scripts.accountScript,
-    walletUtxo: view.utxo,
-    // A deposit must keep the table exactly as it is.
-    datum: walletDatumFor(view.scripts, view.allowances),
-    deposit: assets,
-    depositorScripts: [view.scripts.depositScript],
-  });
+  const have = balanceOf(view, token);
+  if (amount > have) throw new AllowanceError("INSUFFICIENT_BALANCE", `The account holds ${have} units`);
+  const balances = { ...view.balances, [unitOf(token)]: have - amount };
+  return build(ctx, "withdraw", manageParts({ scripts: await scriptsFor(ctx), view, rows: view.allowances, balances }));
 }
 
 /**
- * Close the account: burn the NFT, unregister its two rules and send
- * everything (tokens, the account's ADA, the rules' deposits and the pointer)
+ * Add `amount` of `token` to an account. Anyone may pay: the owner adds any
+ * token, anyone else only a token one of the account's allowances is in.
+ */
+export async function deposit(ctx: TxContext, ref: AccountRef, token: TokenRef, amount: bigint): Promise<BuiltTx> {
+  if (!(amount > 0n)) throw new AllowanceError("INVALID_INPUT", "amount must be positive");
+  const view = await loadAccount(fetcherOf(ctx), ref, networkIdOf(ctx));
+  const scripts = await scriptsFor(ctx);
+  const unit = unitOf(token);
+  const payer = await payerIdentity(ctx);
+  if (view.owner.kind === "key" && view.owner.hash === payer.keyHash) {
+    const balances = { ...view.balances, [unit]: balanceOf(view, token) + amount };
+    return build(ctx, "add funds", manageParts({ scripts, view, rows: view.allowances, balances }));
+  }
+  if (!view.allowances.some((row) => unitOf(row.token) === unit)) {
+    throw new AllowanceError("INVALID_INPUT", "Only the owner can add a token none of the account's allowances is in");
+  }
+  return build(ctx, "add funds", topUpParts(scripts, view, { [unit]: amount }));
+}
+
+/** The parts of a deposit by anyone (`TopUp`), as given: the rule decides. */
+export function topUpParts(
+  scripts: Scripts,
+  view: AccountView,
+  added: Record<string, bigint>,
+  options: { lovelace?: bigint; state?: AccountState } = {},
+): PartEntry[] {
+  const balances = { ...view.balances };
+  for (const [unit, quantity] of Object.entries(added)) balances[unit] = (balances[unit] ?? 0n) + quantity;
+  return [
+    withdrawal.plutus({ script: scripts.rules, redeemer: { data: topUpAction() }, amount: 0n }),
+    spend.plutus({
+      utxo: view.utxo,
+      script: scripts.account,
+      redeemer: { data: (tx) => walletDepositRedeemer(tx.output("wallet")) },
+    }),
+    output({
+      label: "wallet",
+      address: view.utxo.output.address,
+      value: accountValue(scripts, view.lovelace + (options.lovelace ?? 0n), balances),
+      datum: { type: "inline", data: walletDatumDataFor(scripts.protocol, options.state ?? stateOf(view)) },
+    }),
+  ];
+}
+
+/**
+ * Close the account: burn its NFT and send everything in it (tokens and ADA)
  * to the owner. Only the owner can sign it.
  */
 export async function closeAccount(
   ctx: TxContext,
   ref: AccountRef,
-): Promise<{ built: BuiltTx; tokens: bigint; lovelace: bigint }> {
+): Promise<{ built: BuiltTx; balances: Record<string, bigint>; lovelace: bigint }> {
   const view = await ownedAccount(ctx, ref);
-  let pointers: UTxO[] = [];
-  try {
-    pointers = (await listPointers(fetcherOf(ctx), ref.owner, networkIdOf(ctx)))
-      .filter((p) => accountKey(p.ref) === accountKey(ref))
-      .map((p) => withInlineDatumOnly(p.utxo));
-  } catch {
-    // the pointer stays; the owner can still recover it later
-  }
-  const built = await build(ctx, "close the account", closeAccountParts(view, pointers));
-  return { built, tokens: view.balance, lovelace: view.lovelace };
+  const built = await build(ctx, "close the account", closeAccountParts(await scriptsFor(ctx), view));
+  return { built, balances: view.balances, lovelace: view.lovelace };
 }
 
 /** The parts of a close, as given. */
-export function closeAccountParts(view: AccountView, pointers: UTxO[] = []): PartEntry[] {
+export function closeAccountParts(scripts: Scripts, view: AccountView, options: { signer?: string } = {}): PartEntry[] {
   return [
-    ...walletCloseParts({
-      script: view.scripts.accountScript,
-      walletTokenName: WALLET_TOKEN_NAME,
-      walletUtxo: view.utxo,
-      admin: { kind: "key", hash: view.ref.owner },
-      deregisterScripts: [view.scripts.rulesScript, view.scripts.depositScript],
+    guard.pubKey({ keyHash: options.signer ?? view.owner.hash }),
+    withdrawal.plutus({ script: scripts.rules, redeemer: { data: manageAction() }, amount: 0n }),
+    spend.plutus({ utxo: view.utxo, script: scripts.account, redeemer: { data: walletCloseRedeemer() } }),
+    mint.plutus({
+      script: scripts.account,
+      redeemer: { data: walletBurnRedeemer() },
+      assets: { [WALLET_TOKEN_NAME]: -1n },
     }),
-    ...pointers.map((utxo) => spend.native({ utxo, script: view.scripts.pointerScript }) as PartEntry),
   ];
 }
 
 // ------------------------------------------------------------ subscribe
 
-/** The payer's open accounts that hold `token`. */
-export async function myAccounts(ctx: TxContext, token?: TokenRef): Promise<AccountView[]> {
+/** The payer's open accounts. */
+export async function myAccounts(ctx: TxContext): Promise<AccountView[]> {
   const { keyHash } = await payerIdentity(ctx);
-  const accounts = await findAccounts(fetcherOf(ctx), keyHash, networkIdOf(ctx));
-  return token ? accounts.filter((a) => a.scripts.tokenUnit === unitOf(token)) : accounts;
+  return findAccounts(fetcherOf(ctx), keyHash, networkIdOf(ctx));
 }
 
 /**
- * Subscribe the payer to `plan`. With an account in the plan's token, this
- * adds one row to it: one signature, nothing else to pay for. Without one, it
- * opens the account with `deposit` tokens and the subscription in a single
- * transaction. Either way the merchant gets a notice.
+ * Subscribe the payer to `plan`. With an account, this adds one row to it
+ * (and `deposit` tokens, if given): one signature. Without one, it opens the
+ * account with the deposit and the subscription in a single transaction.
+ * The merchant finds the new subscriber on chain; nothing is sent to it.
  */
 export async function subscribe(
   ctx: TxContext,
   plan: Plan,
   options: { deposit?: bigint; account?: AccountRef; now?: number; ttlMs?: number } = {},
-): Promise<{ built: BuiltTx; ref: AccountRef; scripts: AccountScripts; opened: boolean; row: Allowance }> {
+): Promise<{ built: BuiltTx; ref: AccountRef; opened: boolean; row: Allowance }> {
   const entry = planAllowance(plan, networkIdOf(ctx));
-  const notify = [plan.merchant.keyHash];
-  const account = options.account ?? (await myAccounts(ctx, plan.token))[0]?.ref;
+  const account = options.account ?? (await myAccounts(ctx))[0]?.ref;
   if (!account) {
     const opened = await openAccount(ctx, {
       token: plan.token,
       deposit: options.deposit,
       allowances: [entry],
-      notify,
       now: options.now,
       ttlMs: options.ttlMs,
     });
-    return { built: opened.built, ref: opened.ref, scripts: opened.scripts, opened: true, row: opened.rows[0]! };
+    return { built: opened.built, ref: opened.ref, opened: true, row: opened.rows[0]! };
   }
-  const added = await addAllowances(ctx, account, [entry], { notify, now: options.now, ttlMs: options.ttlMs });
-  return {
-    built: added.built,
-    ref: account,
-    scripts: added.view.scripts,
-    opened: false,
-    row: added.rows[added.rows.length - 1]!,
-  };
+  const added = await addAllowances(ctx, account, [entry], {
+    deposit: options.deposit ? { token: plan.token, amount: options.deposit } : undefined,
+    now: options.now,
+    ttlMs: options.ttlMs,
+  });
+  return { built: added.built, ref: account, opened: false, row: added.rows[added.rows.length - 1]! };
 }
 
 /** Cancel the payer's subscription to `plan` in `ref`: remove its row. */
@@ -748,6 +860,7 @@ export async function unsubscribe(ctx: TxContext, plan: Plan, ref: AccountRef): 
  * receipt of the period; the row's state becomes `state`.
  */
 export function chargeParts(p: {
+  scripts: Scripts;
   view: AccountView;
   index: number;
   amount: bigint;
@@ -764,30 +877,35 @@ export function chargeParts(p: {
   rows?: Allowance[];
   /** Lovelace taken out of the account into the payer's change (the rule refuses it; for tests). */
   lovelaceTaken?: bigint;
+  /** Write this account state instead of the honest one (for tests). */
+  accountState?: AccountState;
 }): PartEntry[] {
-  const { view } = p;
+  const { view, scripts } = p;
   const row = view.allowances[p.index]!;
+  const unit = unitOf(row.token);
   const rows = p.rows ?? view.allowances.map((r, i) => (i === p.index ? { ...r, ...p.state } : r));
+  const balances = { ...view.balances, [unit]: balanceOf(view, row.token) - p.amount };
   return [
     p.signers.map((keyHash) => guard.pubKey({ keyHash })),
-    withdrawal.plutus({ script: view.scripts.rulesScript, redeemer: { data: chargeAction(p.index) }, amount: 0n }),
+    withdrawal.plutus({ script: scripts.rules, redeemer: { data: chargeAction(p.index) }, amount: 0n }),
     validity({ from: p.validFrom, until: p.validUntil }),
-    spend.plutus({ utxo: view.utxo, script: view.scripts.accountScript, redeemer: { data: walletSpendRedeemer() } }),
+    spend.plutus({ utxo: view.utxo, script: scripts.account, redeemer: { data: walletSpendRedeemer() } }),
     p.settingsUtxo !== undefined && referenceInput({ utxo: p.settingsUtxo }),
     // The payment, tagged with its receipt: account, row and period.
     output({
       address: p.payTo ?? row.recipient,
-      value: [{ unit: view.scripts.tokenUnit, quantity: p.amount.toString() }],
+      value: [{ unit, quantity: p.amount.toString() }],
       datum: {
         type: "inline",
-        data: receiptToData({ account: view.scripts.accountHash, label: row.label, period: p.state.period }),
+        data: receiptToData({ account: view.ref.seed, label: row.label, period: p.state.period }),
       },
     }),
+    // The account changes by exactly the amount charged.
     output({
       label: "wallet",
       address: view.utxo.output.address,
-      value: accountValue(view, view.lovelace - (p.lovelaceTaken ?? 0n), view.balance - p.amount),
-      datum: { type: "inline", data: walletDatumDataFor(view.scripts, rows) },
+      value: accountValue(scripts, view.lovelace - (p.lovelaceTaken ?? 0n), balances),
+      datum: { type: "inline", data: walletDatumDataFor(scripts.protocol, p.accountState ?? stateOf(view, rows)) },
     }),
     // A CIP-20 note, so explorers and bookkeeping tools show what was paid.
     message({ text: [`Allowance: ${row.label}`, `period ending ${new Date(p.state.period).toISOString()}`] }),
@@ -824,20 +942,20 @@ export async function charge(
   ctx: TxContext,
   plan: Plan,
   ref: AccountRef,
-  options: { now?: number; settingsUtxo?: UTxO; anchor?: number } = {},
+  options: { now?: number; settingsUtxo?: UTxO; anchor?: number; view?: AccountView } = {},
 ): Promise<{ built: BuiltTx; amount: bigint; state: PeriodState; subscription: SubscriptionView }> {
   const fetcher = fetcherOf(ctx);
-  const view = await loadAccount(fetcher, ref, networkIdOf(ctx));
+  const view = options.view ?? (await loadAccount(fetcher, ref, networkIdOf(ctx)));
   const now = options.now ?? (await chainTime(fetcher));
   const candidates = planSubscriptions(view, plan, networkIdOf(ctx)).filter(
     (s) => options.anchor === undefined || s.row.anchor === options.anchor,
   );
   if (candidates.length === 0) throw new AllowanceError("ALLOWANCE_NOT_FOUND", `The account is not subscribed to "${plan.id}"`);
-  const subscription =
-    candidates.find((s) => chargeStatus(s.row, view.balance, now, slotLengthOf(ctx)).due) ?? candidates[0]!;
+  const balance = balanceOf(view, plan.token);
+  const subscription = candidates.find((s) => chargeStatus(s.row, balance, now, slotLengthOf(ctx)).due) ?? candidates[0]!;
   const { row, index } = subscription;
   const witness = await spenderWitness(ctx, row, { settingsUtxo: options.settingsUtxo, merchant: plan.merchant });
-  const status = chargeStatus(row, view.balance, now, slotLengthOf(ctx));
+  const status = chargeStatus(row, balance, now, slotLengthOf(ctx));
   if (!status.due) {
     const messages = {
       NOT_STARTED: ["NOT_DUE", "The subscription has not started yet"],
@@ -850,7 +968,8 @@ export async function charge(
   }
   const window = chargeWindow(row.anchor, row.interval, now, slotLengthOf(ctx))!;
   const state = nextState(row.anchor, row.interval, row, now, status.amount);
-  const parts = chargeParts({ view, index, amount: status.amount, state, ...witness, ...window });
+  const scripts = await scriptsFor(ctx);
+  const parts = chargeParts({ scripts, view, index, amount: status.amount, state, ...witness, ...window });
   return { built: await build(ctx, "charge", parts), amount: status.amount, state, subscription };
 }
 
@@ -890,12 +1009,13 @@ export async function chargeUsage(
   if (amount > available) {
     throw new AllowanceError("OVER_LIMIT", `Only ${available} units are left in this period's budget`);
   }
-  if (amount > view.balance) throw new AllowanceError("INSUFFICIENT_BALANCE", "The account holds less than that");
+  if (amount > balanceOf(view, row.token)) throw new AllowanceError("INSUFFICIENT_BALANCE", "The account holds less than that");
   const window = chargeWindow(row.anchor, row.interval, now, slotLengthOf(ctx));
   if (!window) throw new AllowanceError("WINDOW_TOO_SHORT", "The period ends too soon; charge in the next one");
   const state = nextState(row.anchor, row.interval, row, now, amount);
   const witness = await spenderWitness(ctx, row, options);
-  const parts = chargeParts({ view, index, amount, state, ...witness, ...window });
+  const scripts = await scriptsFor(ctx);
+  const parts = chargeParts({ scripts, view, index, amount, state, ...witness, ...window });
   return { built: await build(ctx, "charge", parts), amount, state, view, index, left: available - amount };
 }
 
@@ -926,7 +1046,8 @@ export async function tryCharge(
     const settingsUtxo = options.settingsUtxo ?? (options.merchant ? await findSettingsUtxo(ctx, options.merchant) : undefined);
     witness = { signers: [(await payerIdentity(ctx)).keyHash], settingsUtxo };
   }
-  return build(ctx, "charge", chargeParts({ view, index, amount, state, ...witness, ...window }));
+  const scripts = await scriptsFor(ctx);
+  return build(ctx, "charge", chargeParts({ scripts, view, index, amount, state, ...witness, ...window }));
 }
 
 // -------------------------------------------------------------- receipts

@@ -17,9 +17,8 @@ export interface TokenRef {
  * A merchant. Three things that are often one key are separate here:
  *
  * - `keyHash`, the merchant's admin key. It governs the merchant's Settings
- *   instance (contracts-library), signs its directory profile, and its
- *   enterprise address is where accounts leave their notices. It can stay in
- *   cold storage.
+ *   instance (contracts-library) and signs its directory profile. It can stay
+ *   in cold storage.
  * - `address`, where every payment goes. Any address: a cold wallet, a
  *   multisig, a treasury script.
  * - the charging keys: the `members` of the Settings instance. Hot keys held
@@ -48,16 +47,16 @@ export interface Plan {
 }
 
 /**
- * Everything that identifies one account: the UTxO its owner spent to create
- * it, the owner's key and the token it holds. Anyone can re-derive the account
- * address and every script hash from it.
+ * What identifies one account: the output its owner spent to open it. No two
+ * accounts share one. Every account lives at the same script address; this is
+ * how one is told from another, on chain and in every receipt.
  */
 export interface AccountRef {
   seed: OutRef;
-  /** Payment key hash of the owner. */
-  owner: string;
-  token: TokenRef;
 }
+
+/** Who manages an account: a key, or a script (a multisig, a DAO treasury). */
+export type Owner = { kind: "key"; hash: string } | { kind: "script"; hash: string };
 
 /** Who may charge an allowance. */
 export type Spender =
@@ -101,8 +100,8 @@ export type NewAllowance = Omit<Allowance, "period" | "accSpend" | "anchor"> & {
  * which row and which period. A merchant reconciles its income with it.
  */
 export interface Receipt {
-  /** Script hash of the account. */
-  account: string;
+  /** The account that paid: its seed. */
+  account: OutRef;
   label: string;
   /** End (POSIX ms) of the period the payment belongs to. */
   period: number;
