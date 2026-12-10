@@ -38,3 +38,6 @@ devnet/yaci-cli.history
 # collector's working state
 deployments/devnet.json
 off-chain/collector-state.*.json
+
+# Logs of the long-running tools
+off-chain/*.log

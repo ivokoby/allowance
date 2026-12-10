@@ -548,6 +548,65 @@ async function sweepCmd() {
 }
 
 /**
+ * One pass of `keeper`, with the merchant's admin wallet: gather the payments
+ * received once a few have piled up (each arrives as its own output and holds
+ * about 1.2 ADA the collector advanced), send ADA to the collector when it
+ * runs low, and, on a test network, add test tokens to the demo account so
+ * its subscriptions keep being charged. The last one uses the deposit anyone
+ * may make: the keeper is not the account's owner and cannot take anything out.
+ */
+async function keepOnce(env: AllowanceEnv, ctx: Ctx, deployment: Deployment): Promise<void> {
+  const own = await ctx.wallet.getChangeAddress();
+  const pending = await listReceipts(ctx.provider, own);
+  if (pending.length >= 12) {
+    for (;;) {
+      const swept = await sweepReceipts(ctx);
+      if (!swept) break;
+      console.log(`Gathering ${swept.count} payment(s) …`);
+      await send(swept.built, ctx, own);
+    }
+  }
+
+  const collector = await collectorWallet(env, ctx);
+  await fundTo(ctx, collector.address, 60_000_000n, 150_000_000n, "the collector");
+
+  const demo = deployment.accounts?.demo;
+  if (demo && env.deploymentName !== "mainnet") {
+    const view = await awaitAccount(ctx.provider, demo, ctx.networkId);
+    if (tusdIn(view) < 40_000_000n) {
+      const amount = 60_000_000n;
+      if ((await balances(ctx, own)).tusd < amount) {
+        console.log("Minting test tUSD …");
+        await send(await mintTestTokens(ctx, 500_000_000n), ctx, own);
+      }
+      console.log(`Adding ${formatAmount(amount)} to the demo account (it held ${formatAmount(tusdIn(view))}) …`);
+      await send(await deposit(ctx, demo, testToken(), amount), ctx, protocolOf(ctx.networkId).accountAddress);
+    }
+  }
+}
+
+/**
+ * `keeper`: what keeps a public demo running unattended, next to `collector`.
+ * Runs `keepOnce` every 10 minutes (KEEPER_POLL_MS). Long-running.
+ */
+async function keeper() {
+  const env = requireEnv();
+  const deployment = requireDeployment(env);
+  const ctx = await contextFromEnv(env);
+  if (paymentKeyHash(await ctx.wallet.getChangeAddress()) !== deployment.merchant.keyHash) fail("MNEMONIC is not the deployment merchant's admin wallet.");
+  const pollMs = Number(process.env.KEEPER_POLL_MS ?? "") || 10 * MIN;
+  console.log(`Keeper running, checking every ${Math.round(pollMs / 1000)} s. Ctrl-C to stop.`);
+  for (;;) {
+    try {
+      await keepOnce(env, ctx, deployment);
+    } catch (error) {
+      console.log(`✗ pass failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
+/**
  * Reproducible setup of a network. The protocol itself (its two scripts stored
  * on chain, its rule registered); the merchant and its plans; a collector
  * with its own charging key (the merchant's Settings is updated to list it);
@@ -689,6 +748,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   charge: chargeCmd,
   sweep: sweepCmd,
   collector,
+  keeper,
   deploy,
 };
 

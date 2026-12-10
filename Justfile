@@ -43,6 +43,10 @@ deploy *flags: build-on-chain
 collector: build-on-chain
     @just -f off-chain/Justfile collector
 
+# Keeps a public demo running next to the collector. Long-running.
+keeper: build-on-chain
+    @just -f off-chain/Justfile keeper
+
 # Wallet, merchant, plans and subscriptions on the current network.
 status: build-on-chain
     @just -f off-chain/Justfile status

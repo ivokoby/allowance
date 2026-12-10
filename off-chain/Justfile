@@ -96,6 +96,12 @@ sweep: _install
 collector: _install
     npx tsx src/cli.ts collector
 
+# Keeps a public demo running next to the collector (admin wallet): gathers
+# the payments received, sends ADA to the collector when it runs low and, on a
+# test network, adds test tokens to the demo account. Long-running.
+keeper: _install
+    npx tsx src/cli.ts keeper
+
 # An AI agent spends from a weekly budget until the chain stops it (--fresh: new budget).
 agent-demo *flags: _install
     npx tsx src/cli.ts agent-demo {{flags}}
