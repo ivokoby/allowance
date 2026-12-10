@@ -5,7 +5,7 @@
  */
 import { reactive } from 'vue'
 import { availableNow, periodEnd } from '@/lib/period'
-import type { AllowanceService, CancelResult, Charge, Merchant, Plan, Subscription, Token } from './types'
+import type { AllowanceService, CancelResult, Charge, Merchant, NewPlan, Plan, Subscription, Token } from './types'
 
 const MIN = 60_000
 const DAY = 86_400_000
@@ -18,9 +18,9 @@ const tUSD: Token = { symbol: 'tUSD', decimals: 6, unit: '' }
 const units = (n: number) => BigInt(Math.round(n * 1_000_000))
 
 const MERCHANTS: Merchant[] = [
-  { id: 'northwind', name: 'Northwind Studio', payoutAddress: 'addr_test1qz…northwind', color: '#3b82f6' },
-  { id: 'atlas', name: 'Atlas API', payoutAddress: 'addr_test1qr…atlas', color: '#f59e0b' },
-  { id: 'agent', name: 'Research agent', payoutAddress: 'addr_test1qp…agent', color: '#a855f7' },
+  { id: 'northwind', name: 'Northwind Studio', payoutAddress: 'addr_test1qz…northwind', color: '#3b82f6', featured: true },
+  { id: 'atlas', name: 'Atlas API', payoutAddress: 'addr_test1qr…atlas', color: '#f59e0b', featured: true },
+  { id: 'agent', name: 'Research agent', payoutAddress: 'addr_test1qp…agent', color: '#a855f7', featured: true },
 ]
 
 const PLANS: Plan[] = [
@@ -94,6 +94,17 @@ export function createDemoService(): AllowanceService & { reset(): void } {
       return fakeHash()
     },
     merchants: () => MERCHANTS,
+    ownMerchant: () => MERCHANTS.find((m) => m.id.startsWith('own-')),
+    async createMerchant(name: string, plans: NewPlan[]) {
+      await wait(1200)
+      const id = 'own-' + fakeHash().slice(0, 6)
+      const merchant: Merchant = { id, name, payoutAddress: fakeAddr(), color: '#22c55e' }
+      MERCHANTS.push(merchant)
+      plans.forEach((p, i) =>
+        PLANS.push({ id: `${id}.${i}`, merchantId: id, title: p.title, blurb: p.description, token: tUSD, price: p.price, interval: p.interval, suggestedPeriods: p.suggestedPeriods, persona: 'subscriber' }),
+      )
+      return { merchant, txHash: fakeHash() }
+    },
     plans: () => PLANS,
     plan: (id) => PLANS.find((p) => p.id === id),
     subscriptions: () => subs,

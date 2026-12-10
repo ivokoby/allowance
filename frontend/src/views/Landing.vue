@@ -7,7 +7,8 @@ import ScrambleText from '@/components/ScrambleText.vue'
 import { allowance } from '@/services'
 import { formatInterval, formatUnits } from '@/lib/format'
 
-const plans = allowance.plans()
+// Featured merchants only: shops from the on-chain directory are listed under Merchant.
+const plans = allowance.plans().filter((p) => allowance.merchants().find((m) => m.id === p.merchantId)?.featured !== false)
 const merchant = (id: string) => allowance.merchants().find((m) => m.id === id)!
 
 const steps = [

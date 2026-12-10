@@ -6,6 +6,7 @@ export const router = createRouter({
     { path: '/', name: 'home', component: () => import('./views/Landing.vue') },
     { path: '/subscribe/:planId?', name: 'checkout', component: () => import('./views/Checkout.vue') },
     { path: '/subscriptions', name: 'subscriptions', component: () => import('./views/Subscriptions.vue') },
+    { path: '/merchant/new', name: 'merchant-new', component: () => import('./views/MerchantNew.vue') },
     { path: '/merchant/:merchantId?', name: 'merchant', component: () => import('./views/Merchant.vue') },
     { path: '/transparency', name: 'transparency', component: () => import('./views/Transparency.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

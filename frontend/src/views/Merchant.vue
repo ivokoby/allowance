@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Zap, ShieldAlert } from 'lucide-vue-next'
+import { Plus, ShieldAlert, Zap } from 'lucide-vue-next'
 import { allowance, type Subscription } from '@/services'
 import { availableNow, periodEnd } from '@/lib/period'
 import { formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
@@ -10,7 +10,9 @@ import { useNow } from '@/lib/useNow'
 const route = useRoute()
 const now = useNow()
 const merchants = allowance.merchants()
-const merchant = computed(() => merchants.find((m) => m.id === route.params.merchantId) ?? merchants[0]!)
+const own = computed(() => allowance.ownMerchant())
+const merchant = computed(() => merchants.find((m) => m.id === route.params.merchantId) ?? own.value ?? merchants[0]!)
+const mine = computed(() => own.value?.id === merchant.value.id)
 
 const rows = computed(() =>
   allowance
@@ -60,11 +62,13 @@ async function chargeAll() {
       <div>
         <p class="label"><i class="sq" style="background: var(--c-merchant)" />Merchant</p>
         <h1 class="h-lg"><span class="it">{{ merchant.name }}</span></h1>
+        <p v-if="allowance.mode === 'chain'" class="c-dim who">{{ mine ? 'Your shop: charges are signed by the connected wallet.' : 'Anyone can watch. Only this merchant’s wallet can charge.' }}</p>
       </div>
       <div class="actions">
         <RouterLink v-for="m in merchants" :key="m.id" :to="`/merchant/${m.id}`" class="btn btn--ghost btn--sm" :class="{ on: m.id === merchant.id }">
           <i class="sq" :style="{ background: m.color }" />{{ m.name }}
         </RouterLink>
+        <RouterLink v-if="!own" to="/merchant/new" class="btn btn--line btn--sm"><Plus :stroke-width="1.5" /> Open your shop</RouterLink>
       </div>
     </div>
 
@@ -83,7 +87,7 @@ async function chargeAll() {
 
       <div v-if="!rows.length" class="empty">
         <p>No active subscribers for {{ merchant.name }} yet.</p>
-        <RouterLink to="/subscribe" class="btn btn--line btn--sm">Subscribe with a test wallet</RouterLink>
+        <RouterLink :to="`/subscribe/${allowance.plans().find((p) => p.merchantId === merchant.id)?.id ?? ''}`" class="btn btn--line btn--sm">Subscribe with a test wallet</RouterLink>
       </div>
 
       <table v-else class="table">
@@ -124,6 +128,7 @@ async function chargeAll() {
 <style scoped>
 .actions { flex-wrap: wrap; }
 .actions .on { color: var(--fg); background: var(--active); }
+.who { margin-top: 6px; font-size: 12px; }
 .acts { display: flex; gap: 4px; justify-content: flex-end; }
 .log { display: grid; gap: 8px; }
 .log li { display: flex; align-items: center; gap: 10px; }

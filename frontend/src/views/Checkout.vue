@@ -65,7 +65,7 @@ async function subscribe() {
         <h1 class="h-lg">Subscribe to <span class="it">{{ plan.title }}</span></h1>
       </div>
       <div class="actions">
-        <RouterLink v-for="p in plans" :key="p.id" :to="`/subscribe/${p.id}`" class="btn btn--ghost btn--sm" :class="{ on: p.id === plan.id }">{{ p.title }}</RouterLink>
+        <RouterLink v-for="p in plans.filter((x) => x.merchantId === plan.merchantId)" :key="p.id" :to="`/subscribe/${p.id}`" class="btn btn--ghost btn--sm" :class="{ on: p.id === plan.id }">{{ p.title }}</RouterLink>
       </div>
     </div>
 

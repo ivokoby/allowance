@@ -14,6 +14,20 @@ export interface Merchant {
   payoutAddress: string
   /** Accent used across the UI for this merchant. */
   color: string
+  /** Payment key hash that signs its charges (on chain only). */
+  keyHash?: string
+  /** Listed by this app's deployment, as opposed to self-listed in the on-chain directory. */
+  featured?: boolean
+}
+
+/** A plan as a new merchant writes it in the web form. */
+export interface NewPlan {
+  title: string
+  description: string
+  /** Token units per period. */
+  price: bigint
+  interval: number
+  suggestedPeriods: number
 }
 
 export interface Plan {
@@ -89,4 +103,11 @@ export interface AllowanceService {
   cancel(subscriptionId: string): Promise<CancelResult>
   /** Mint test tUSD to the connected wallet (testnets only). Returns the tx hash. */
   faucet(amount: bigint): Promise<string>
+  /** The merchant the connected wallet runs, if any. */
+  ownMerchant(): Merchant | undefined
+  /**
+   * Open a shop: the connected wallet becomes a merchant (its key is the only
+   * one that may charge) and its plans are published in the on-chain directory.
+   */
+  createMerchant(name: string, plans: NewPlan[]): Promise<{ merchant: Merchant; txHash: string }>
 }
