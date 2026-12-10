@@ -3,6 +3,7 @@
 // addresses and script hashes, which is how anyone can check an account.
 
 import {
+  deserializeAddress,
   applyParamsToScript,
   mConStr0,
   mConStr1,
@@ -81,14 +82,21 @@ function checkToken(token: TokenRef) {
 }
 
 /** Reject plans the scripts would refuse anyway, with a clear message. */
+/** Shortest usable period: a charge needs room for its validity range inside one. */
+export const MIN_INTERVAL_MS = 60_000;
+
+function checkInterval(interval: number): void {
+  if (!(Number.isSafeInteger(interval) && interval >= MIN_INTERVAL_MS)) {
+    throw new AllowanceError("INVALID_INPUT", "the period must be at least one minute, in ms");
+  }
+}
+
 export function checkPlan(plan: Plan): void {
   if (!HEX56.test(plan.merchant.keyHash)) throw new AllowanceError("INVALID_INPUT", "merchant key hash is not valid");
   checkOutRef(plan.merchant.settingsSeed, "merchant settings seed");
   checkToken(plan.token);
   if (!(plan.price > 0n)) throw new AllowanceError("INVALID_INPUT", "price must be positive");
-  if (!(Number.isSafeInteger(plan.interval) && plan.interval > 0)) {
-    throw new AllowanceError("INVALID_INPUT", "interval must be a positive number of ms");
-  }
+  checkInterval(plan.interval);
   const bytes = new TextEncoder().encode(plan.id).length;
   if (bytes === 0 || bytes > MAX_LABEL_BYTES) {
     throw new AllowanceError("INVALID_INPUT", `plan id must be 1 to ${MAX_LABEL_BYTES} bytes`);
@@ -111,8 +119,11 @@ export function checkNewAllowance(row: NewAllowance): void {
   if (!HEX56.test(who)) throw new AllowanceError("INVALID_INPUT", "the spender is not a valid key or policy hash");
   checkToken(row.token);
   if (!(row.maxSpend > 0n)) throw new AllowanceError("INVALID_INPUT", "the budget per period must be positive");
-  if (!(Number.isSafeInteger(row.interval) && row.interval > 0)) {
-    throw new AllowanceError("INVALID_INPUT", "interval must be a positive number of ms");
+  checkInterval(row.interval);
+  try {
+    deserializeAddress(row.recipient);
+  } catch {
+    throw new AllowanceError("INVALID_INPUT", "the recipient is not a valid address");
   }
   if (row.anchor !== undefined && !(Number.isSafeInteger(row.anchor) && row.anchor >= 0)) {
     throw new AllowanceError("INVALID_INPUT", "the start is not valid");

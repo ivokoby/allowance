@@ -9,6 +9,7 @@
 import {
   type Asset,
   type BuiltTx,
+  type Data,
   deserializeDatum,
   guard,
   message,
@@ -26,10 +27,13 @@ import {
   withdrawal,
 } from "@meshsdk/core";
 import {
-  applyParts,
+  applyRedeemer,
+  authorizationParts,
   launchParts,
-  proposeParts,
+  proposalTiming,
+  proposeRedeemer,
   registerWithdrawalScript,
+  settingsDatumToData,
   SETTINGS_TOKEN_NAME,
   walletCloseParts,
   walletConfigToData,
@@ -94,6 +98,9 @@ export interface TxContext {
  * mainnet, but only 5 min on a local Yaci devnet: pass a shorter `ttlMs` there).
  */
 export const GRANT_TTL_MS = 540_000;
+
+/** Lovelace per byte of UTxO the ledger requires (`coinsPerUTxOByte`). */
+const COINS_PER_UTXO_BYTE = 4_310;
 
 /** Never spend UTxOs that carry a datum (notices, receipts, pointers): only plain funds pay. */
 const plainFunds = (utxo: { datum?: unknown }) => utxo.datum === undefined;
@@ -267,6 +274,38 @@ export async function readChargeKeys(
   }
 }
 
+/**
+ * One step of the Settings instance: spend it and write `datum` back, signed
+ * by the admin key. The validator lets the output gain lovelace (and nothing
+ * else), which a longer list of keys needs: the difference comes from the payer.
+ */
+function settingsStep(p: {
+  script: Parameters<typeof spend.plutus>[0]["script"];
+  utxo: UTxO;
+  datum: Parameters<typeof settingsDatumToData>[0];
+  redeemer: (outputIndex: number) => Data;
+  admin: string;
+}): PartEntry[] {
+  const data = settingsDatumToData(p.datum);
+  const others = p.utxo.output.amount.filter((a) => a.unit !== "lovelace");
+  const have = quantityOf(p.utxo, "lovelace");
+  const need = minCoin(
+    output({ address: p.utxo.output.address, value: [{ unit: "lovelace", quantity: have.toString() }, ...others], datum: { type: "inline", data } }),
+    { coinsPerUtxoSize: COINS_PER_UTXO_BYTE },
+  );
+  const lovelace = have > need ? have : ((need + 99_999n) / 100_000n) * 100_000n;
+  return [
+    authorizationParts({ kind: "key", hash: p.admin }, undefined),
+    spend.plutus({ utxo: p.utxo, script: p.script, redeemer: { data: (tx) => p.redeemer(tx.output("settings")) } }),
+    output({
+      label: "settings",
+      address: p.utxo.output.address,
+      value: [{ unit: "lovelace", quantity: lovelace.toString() }, ...others],
+      datum: { type: "inline", data },
+    }),
+  ];
+}
+
 function checkChargeKeys(members: string[]) {
   if (members.length < 1 || members.length > 8 || members.some((m) => !/^[0-9a-f]{56}$/.test(m))) {
     throw new AllowanceError("INVALID_INPUT", "Give 1 to 8 charging keys, each a payment key hash");
@@ -289,23 +328,24 @@ export async function proposeChargeKeys(
   const keys = await readChargeKeys(ctx, merchant);
   const validFrom = await slotNow(ctx);
   const ttlMs = options.ttlMs ?? 180_000;
-  const parts = proposeParts({
-    script: deriveMerchant(merchant, networkIdOf(ctx)).settingsScript,
-    settingsUtxo: keys.utxo,
-    datum: {
-      current: walletConfigToData({ members: keys.members, threshold: keys.threshold }),
-      next: null,
-      nextApply: null,
-    },
-    newValue: walletConfigToData({ members, threshold: 1 }),
-    validFrom,
-    proposeAuth: { kind: "key", hash: merchant.keyHash },
-    applyDelay: SETTINGS_APPLY_DELAY,
-    ttlMs,
-  });
+  const timing = proposalTiming({ validFrom, ttlMs, applyDelay: SETTINGS_APPLY_DELAY });
+  const parts = [
+    ...settingsStep({
+      script: deriveMerchant(merchant, networkIdOf(ctx)).settingsScript,
+      utxo: keys.utxo,
+      datum: {
+        current: walletConfigToData({ members: keys.members, threshold: keys.threshold }),
+        next: walletConfigToData({ members, threshold: 1 }),
+        nextApply: timing.nextApply,
+      },
+      redeemer: proposeRedeemer,
+      admin: merchant.keyHash,
+    }),
+    validity({ from: validFrom, until: timing.untilMs }),
+  ];
   return {
     built: await build(ctx, "propose the new charging keys", parts),
-    applyAt: validFrom + ttlMs + SETTINGS_APPLY_DELAY,
+    applyAt: timing.nextApply,
   };
 }
 
@@ -323,24 +363,25 @@ export async function applyChargeKeys(
   if (validFrom < keys.pending.applyAt) {
     throw new AllowanceError("NOT_DUE", `The change can be applied from ${new Date(keys.pending.applyAt).toISOString()}`);
   }
-  const parts = applyParts({
-    script: deriveMerchant(merchant, networkIdOf(ctx)).settingsScript,
-    settingsUtxo: keys.utxo,
-    datum: {
-      current: walletConfigToData({ members: keys.members, threshold: keys.threshold }),
-      next: walletConfigToData({ members: keys.pending.members, threshold: keys.pending.threshold }),
-      nextApply: keys.pending.applyAt,
-    },
-    validFrom,
-    applyAuth: { kind: "key", hash: merchant.keyHash },
-  });
+  const parts = [
+    ...settingsStep({
+      script: deriveMerchant(merchant, networkIdOf(ctx)).settingsScript,
+      utxo: keys.utxo,
+      datum: {
+        current: walletConfigToData({ members: keys.pending.members, threshold: keys.pending.threshold }),
+        next: null,
+        nextApply: null,
+      },
+      redeemer: applyRedeemer,
+      admin: merchant.keyHash,
+    }),
+    validity({ from: validFrom }),
+  ];
   return build(ctx, "apply the new charging keys", parts);
 }
 
 // ------------------------------------------------------- account: create
 
-/** Lovelace per byte of UTxO the ledger requires (`coinsPerUTxOByte`). */
-const COINS_PER_UTXO_BYTE = 4_310;
 
 /**
  * Lovelace an account UTxO must hold for `rows`. Computed for the largest

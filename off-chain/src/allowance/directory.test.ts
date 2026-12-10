@@ -70,22 +70,23 @@ describe("merchant directory", () => {
     const newer = { ...profile, name: "Atlas API v2", publishedAt: profile.publishedAt + 1 };
     // Someone else claims Atlas's key, but can only mint under their own policy.
     const forged = { ...profile, name: "Fake Atlas", publishedAt: profile.publishedAt + 2 };
-    // A profile whose payouts go to another key's address.
-    const hijack = {
+    // Another merchant may pay out to any address, even one it does not hold
+    // the key of (a treasury, a multisig): the profile is its own.
+    const treasury = {
       ...profile,
       merchant: { ...profile.merchant, keyHash: OTHER },
-      name: "Hijack",
+      name: "Other Shop",
     };
     const found = await readDirectory(
       fetcher([
         entry(profile, profileUnit(KEY), 0),
         entry(newer, profileUnit(KEY), 1),
         entry(forged, profileUnit(OTHER), 2),
-        entry(hijack, profileUnit(OTHER), 3),
+        entry(treasury, profileUnit(OTHER), 3),
       ]),
       0,
     );
-    expect(found.map((e) => e.profile.name)).toEqual(["Atlas API v2"]);
+    expect(found.map((e) => e.profile.name)).toEqual(["Atlas API v2", "Other Shop"]);
   });
 
   it("makes plan ids from titles", () => {

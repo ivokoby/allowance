@@ -13,7 +13,8 @@ import { chargeStatus, merchantSubscriptions, subscriptionKey } from "./allowanc
 import { awaitTx, chainTime } from "./allowance/chain.js";
 import { accountKey } from "./allowance/codec.js";
 import { AllowanceError } from "./allowance/errors.js";
-import { charge, type TxContext } from "./allowance/transactions.js";
+import { readDirectory, profilePlans } from "./allowance/directory.js";
+import { charge, payerIdentity, readChargeKeys, type TxContext } from "./allowance/transactions.js";
 import type { Plan } from "./allowance/types.js";
 
 export interface CollectorRecord {
@@ -28,10 +29,33 @@ export interface CollectorOptions {
   ctx: TxContext;
   fetcher: IFetcher;
   networkId: number;
-  plans: Plan[];
+  /** The plans to charge, or how to find them at the start of each pass. */
+  plans: Plan[] | (() => Promise<Plan[]>);
   /** Where to keep what the collector has seen and done (JSON). */
   statePath?: string;
   log?: (line: string) => void;
+}
+
+/**
+ * The plans of every merchant in the directory that lists the payer's key as
+ * one of its charging keys: what a collector serving several merchants (a
+ * hosted collector) has to charge. A merchant opts in by adding the key to its
+ * Settings, and out by removing it.
+ */
+export async function servedPlans(ctx: TxContext, fetcher: IFetcher, networkId: number): Promise<Plan[]> {
+  const { keyHash } = await payerIdentity(ctx);
+  const entries = await readDirectory(fetcher, networkId);
+  const served = await Promise.all(
+    entries.map(async (entry) => {
+      try {
+        const keys = await readChargeKeys(ctx, entry.profile.merchant);
+        return keys.members.includes(keyHash) ? profilePlans(entry.profile) : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return served.flat();
 }
 
 function loadRecord(path?: string): CollectorRecord {
@@ -47,13 +71,22 @@ function loadRecord(path?: string): CollectorRecord {
  * Errors are logged and the pass goes on with the next subscription.
  */
 export async function collectOnce(options: CollectorOptions): Promise<{ charged: number; checked: number }> {
-  const { ctx, fetcher, networkId, plans, statePath } = options;
+  const { ctx, fetcher, networkId, statePath } = options;
+  const plans = typeof options.plans === "function" ? await options.plans() : options.plans;
   const log = options.log ?? ((line: string) => console.log(line));
   const record = loadRecord(statePath);
 
   let charged = 0;
   let checked = 0;
-  const { subscriptions } = await merchantSubscriptions(fetcher, plans, networkId);
+  // One collector may serve several merchants: read each one's notices.
+  const byMerchant = new Map<string, Plan[]>();
+  for (const plan of plans) {
+    const key = `${plan.merchant.keyHash}/${plan.merchant.settingsSeed.txHash}#${plan.merchant.settingsSeed.outputIndex}/${plan.merchant.address}`;
+    byMerchant.set(key, [...(byMerchant.get(key) ?? []), plan]);
+  }
+  const subscriptions = (
+    await Promise.all([...byMerchant.values()].map((own) => merchantSubscriptions(fetcher, own, networkId)))
+  ).flatMap((found) => found.subscriptions);
   // An account changes with every charge: remember which ones this pass touched.
   const touched = new Set<string>();
   for (const subscription of subscriptions) {
@@ -94,7 +127,7 @@ export async function collectOnce(options: CollectorOptions): Promise<{ charged:
 export async function runCollector(options: CollectorOptions & { pollMs?: number }): Promise<never> {
   const pollMs = options.pollMs ?? 20_000;
   const log = options.log ?? ((line: string) => console.log(line));
-  log(`Collector running: ${options.plans.length} plan(s), checking every ${Math.round(pollMs / 1000)} s. Ctrl-C to stop.`);
+  log(`Collector running, checking every ${Math.round(pollMs / 1000)} s. Ctrl-C to stop.`);
   for (;;) {
     try {
       const { charged, checked } = await collectOnce(options);
