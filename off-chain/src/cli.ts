@@ -460,6 +460,19 @@ async function deploy(args: string[]) {
   console.log(`Saved ${saveDeployment(env.deploymentName, deployment)}`);
 }
 
+async function agentDemoCmd(args: string[]) {
+  const env = requireEnv();
+  const deployment = requireDeployment(env);
+  const ctx = await contextFromEnv(env);
+  const { agentDemo } = await import("./agent.js");
+  await agentDemo(ctx, {
+    deployment,
+    networkName: env.deploymentName,
+    save: () => saveDeployment(env.deploymentName, deployment),
+    send: (built, address) => send(built, ctx.provider, address),
+  }, args);
+}
+
 // ---------------------------------------------------------------- dispatch
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
@@ -467,6 +480,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   "token-mint": tokenMint,
   "merchant-init": merchantInit,
   publish,
+  "agent-demo": agentDemoCmd,
   subscribe: subscribeCmd,
   charge: chargeCmd,
   topup: topupCmd,

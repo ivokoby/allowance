@@ -47,6 +47,10 @@ collector: build-on-chain
 status: build-on-chain
     @just -f off-chain/Justfile status
 
+# An AI agent spends from a weekly budget until the chain stops it (--fresh: new budget).
+agent-demo *flags: build-on-chain
+    @just -f off-chain/Justfile agent-demo {{flags}}
+
 # --- Frontend (Vue 3 + Vite) ---
 # Runs the web app on http://localhost:5173 (installs dependencies on first run).
 frontend: build-off-chain

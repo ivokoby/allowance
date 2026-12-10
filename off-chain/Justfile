@@ -43,6 +43,10 @@ deploy *flags: _install
 publish: _install
     npx tsx src/cli.ts publish
 
+# An AI agent spends from a weekly budget until the chain stops it (--fresh: new budget)
+agent-demo *flags: _install
+    npx tsx src/cli.ts agent-demo {{flags}}
+
 # Launch only the merchant's Settings (the wallet's key becomes the only one allowed to charge).
 merchant-init name="Northwind Studio": _install
     npx tsx src/cli.ts merchant-init {{name}}

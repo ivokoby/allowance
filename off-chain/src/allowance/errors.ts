@@ -14,6 +14,8 @@ export type AllowanceErrorCode =
   | "WINDOW_TOO_SHORT"
   /** The paying wallet is not the one this action needs (e.g. not the merchant). */
   | "WRONG_PAYER"
+  /** A usage charge larger than what is left of the period's budget. */
+  | "OVER_LIMIT"
   /** A value given to the SDK is not usable. */
   | "INVALID_INPUT"
   /** The transaction could not be built: a script rejected it, or funds are missing. */

@@ -35,7 +35,7 @@ import { chainTime, paymentKeyHash, quantityOf, withInlineDatumOnly } from "./ch
 import { checkProfile, type MerchantProfile, publishProfileParts } from "./directory.js";
 import { noticeToData, walletDatumDataFor, walletDatumFor } from "./codec.js";
 import { AllowanceError, wrapBuildError } from "./errors.js";
-import { chargeWindow, nextState } from "./period.js";
+import { availableNow, chargeWindow, nextState } from "./period.js";
 import {
   deriveMerchant,
   deriveSubscription,
@@ -297,6 +297,48 @@ export async function charge(
     ...window,
   });
   return { built: await build(ctx, "charge", parts), amount: status.amount, state, view };
+}
+
+/**
+ * Charge part of the period's budget: metered use, such as an API that bills
+ * an AI agent per request. Several usage charges may land in one period, as
+ * long as their sum stays within the price; the rule enforces the same cap.
+ */
+export async function chargeUsage(
+  ctx: TxContext,
+  plan: Plan,
+  ref: SubscriptionRef,
+  amount: bigint,
+  options: { now?: number } = {},
+): Promise<{ built: BuiltTx; amount: bigint; state: PeriodState; view: SubscriptionView; left: bigint }> {
+  if (!(amount > 0n)) throw new AllowanceError("INVALID_INPUT", "amount must be positive");
+  const fetcher = fetcherOf(ctx);
+  const payer = await payerIdentity(ctx);
+  if (payer.address !== plan.merchant.address) {
+    throw new AllowanceError("WRONG_PAYER", "Charges must be signed and paid from the merchant's payout address");
+  }
+  const view = await loadSubscription(fetcher, plan, ref, networkIdOf(ctx));
+  const now = options.now ?? (await chainTime(fetcher));
+  if (now < ref.anchor) throw new AllowanceError("NOT_DUE", "The subscription has not started yet");
+  const available = availableNow(ref.anchor, plan.interval, plan.price, view.state, now);
+  if (amount > available) {
+    throw new AllowanceError("OVER_LIMIT", `Only ${available} units are left in this period's budget`);
+  }
+  if (amount > view.balance) throw new AllowanceError("INSUFFICIENT_BALANCE", "The wallet holds less than that");
+  const window = chargeWindow(ref.anchor, plan.interval, now, slotLengthOf(ctx));
+  if (!window) throw new AllowanceError("WINDOW_TOO_SHORT", "The period ends too soon; charge in the next one");
+  const state = nextState(ref.anchor, plan.interval, view.state, now, amount);
+  const settingsUtxo = await findSettingsUtxo(ctx, plan.merchant);
+  const parts = chargeParts({
+    view,
+    settingsUtxo,
+    amount,
+    state,
+    payoutAddress: plan.merchant.address,
+    signer: plan.merchant.keyHash,
+    ...window,
+  });
+  return { built: await build(ctx, "charge usage", parts), amount, state, view, left: available - amount };
 }
 
 /**
