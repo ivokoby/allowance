@@ -30,7 +30,7 @@ const short = (title: string) => title.split('.').slice(0, 2).join('.')
     <div class="page-head">
       <div>
         <p class="label"><i class="sq" style="background: var(--c-rule)" />Transparency</p>
-        <h1 class="h-lg">What runs on-chain</h1>
+        <h1 class="h-lg">What runs <span class="it">on-chain</span></h1>
       </div>
       <span class="label">{{ network.label }} · chain data via {{ blockfrostProjectId ? 'Blockfrost' : 'Koios (public)' }}</span>
     </div>

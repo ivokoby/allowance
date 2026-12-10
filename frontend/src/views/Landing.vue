@@ -2,6 +2,7 @@
 import { RouterLink } from 'vue-router'
 import { ArrowRight, Bot } from 'lucide-vue-next'
 import PixelWaves from '@/components/PixelWaves.vue'
+import FlowDiagram from '@/components/FlowDiagram.vue'
 import { allowance } from '@/services'
 import { formatInterval, formatUnits } from '@/lib/format'
 
@@ -58,6 +59,19 @@ const rules = [
     </div>
   </section>
 
+  <section id="flow" class="sec">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="label">The idea</p>
+          <h2 class="h-lg">Your money stays with you. <span class="muted">The rules sit in the middle.</span></h2>
+        </div>
+        <p class="meta">Every charge is checked on-chain</p>
+      </div>
+      <div class="flow-wrap" v-reveal><FlowDiagram /></div>
+    </div>
+  </section>
+
   <section id="how" class="sec">
     <div class="wrap">
       <div class="sec-head">
@@ -97,7 +111,7 @@ const rules = [
       <div class="sec-head">
         <div>
           <p class="label">Example plans</p>
-          <h2 class="h-lg">Pick one and subscribe with a test wallet.</h2>
+          <h2 class="h-lg">Pick one and subscribe <span class="muted">with a test wallet.</span></h2>
         </div>
         <p class="meta">Preprod · tUSD test stablecoin</p>
       </div>
@@ -156,6 +170,7 @@ const rules = [
 .rules__list li:first-child { border-top: 1px solid var(--line); }
 .rules__list code { color: var(--fg); }
 
+.flow-wrap { padding: 8px 0; }
 .plans { border-top: 1px solid var(--line); }
 .plan { display: grid; grid-template-columns: 200px 1fr auto auto; align-items: center; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .plan__title { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
@@ -167,6 +182,9 @@ const rules = [
 .agents .btn { grid-column: 2; justify-self: start; }
 
 @media (max-width: 860px) {
+  .hero__waves { opacity: .38; }
+  .flow-wrap { overflow-x: auto; margin: 0 calc(var(--gutter) * -1); padding: 8px var(--gutter); }
+  .flow-wrap :deep(.flow) { min-width: 720px; }
   .hero__meta { grid-template-columns: 1fr; gap: 16px; margin-top: 48px; }
   .sec { padding: 80px 0; }
   .sec-head, .rules, .agents { grid-template-columns: 1fr; gap: 24px; }

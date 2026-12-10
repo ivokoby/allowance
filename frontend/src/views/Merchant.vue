@@ -59,7 +59,7 @@ async function chargeAll() {
     <div class="page-head">
       <div>
         <p class="label"><i class="sq" style="background: var(--c-merchant)" />Merchant</p>
-        <h1 class="h-lg">{{ merchant.name }}</h1>
+        <h1 class="h-lg"><span class="it">{{ merchant.name }}</span></h1>
       </div>
       <div class="actions">
         <RouterLink v-for="m in merchants" :key="m.id" :to="`/merchant/${m.id}`" class="btn btn--ghost btn--sm" :class="{ on: m.id === merchant.id }">

@@ -87,7 +87,7 @@ async function cancel(s: Subscription) {
     <div class="page-head">
       <div>
         <p class="label"><i class="sq" style="background: var(--c-sub)" />Subscriber</p>
-        <h1 class="h-lg">My subscriptions</h1>
+        <h1 class="h-lg">My <span class="it">subscriptions</span></h1>
       </div>
       <div class="actions">
         <RouterLink to="/subscribe" class="btn btn--solid btn--sm"><Plus :stroke-width="1.5" /> New subscription</RouterLink>
