@@ -1,0 +1,84 @@
+{
+  "network": "preprod",
+  "token": {
+    "policyId": "d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf",
+    "assetName": "74555344",
+    "symbol": "tUSD",
+    "decimals": 6
+  },
+  "merchant": {
+    "name": "Northwind Studio",
+    "keyHash": "2c54f79b2def638fc183c4d42df2470c9f8aa918abd50a33639c7d77",
+    "address": "addr_test1qqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86aatlwwc060h40cydrkelx65xdfh9wj7k2vnzq9y9ertc3uq6l0esp",
+    "settingsSeed": {
+      "txHash": "753836e3d63caecad0e88e84e31bf4fd595b77c9a2ac77e35bcfc4ed785eea72",
+      "outputIndex": 0
+    },
+    "settingsPolicy": "6ce242f279170d109aadbe8b6bf58914fd654f88ec74306ac1e333bf",
+    "settingsAddress": "addr_test1wpkwyshj0yts6yy64klgk6l43y206e203rk8gvr2c83n80czcar92",
+    "noticeAddress": "addr_test1vqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86acdszjr6"
+  },
+  "plans": [
+    {
+      "id": "live",
+      "title": "Live demo · every 5 minutes",
+      "description": "A short period so a whole billing cycle fits in a demo.",
+      "price": "1000000",
+      "interval": 300000,
+      "suggestedPeriods": 5
+    },
+    {
+      "id": "pro",
+      "title": "Pro plan",
+      "description": "A design tool subscription, billed every 30 days.",
+      "price": "10000000",
+      "interval": 2592000000,
+      "suggestedPeriods": 3
+    },
+    {
+      "id": "agent",
+      "title": "AI agent budget",
+      "description": "An AI agent may spend up to this much per week, and only with this provider.",
+      "price": "50000000",
+      "interval": 604800000,
+      "suggestedPeriods": 2
+    }
+  ],
+  "scripts": {
+    "tusdPolicy": "d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf",
+    "settingsPolicy": "6ce242f279170d109aadbe8b6bf58914fd654f88ec74306ac1e333bf",
+    "tokenPeriodLimitUnparameterised": "7670c0ae3b0e386901ed750f9c825803ac53cdbfd2f94ed8f5bdc02c",
+    "demoLiveWallet": "addr_test1wzc439qcgxfxvdnl5mrprmtnjpv63w8w48gf7kdccynt3mqv3yf8r",
+    "demoLiveWalletPolicy": "b1589418419266367fa6c611ed739059a8b8eea9d09f59b8c126b8ec",
+    "demoLiveTokenPeriodLimit": "4d1d543a571e4aeb56e3c91891bcc94479179c2dc6ab98b1ce37d461"
+  },
+  "transactions": {
+    "merchantSettingsLaunch": "45a44070e2a78bd4adbdc529aa7bb29c22b1bb05df9d0cc761e4d5fdee18a344",
+    "fundDemoSubscriber": "465dc1a7231bbcca1c8582b9e3e4e68991062cca48dc69fd052279fb9dcf2e9b",
+    "mintTestTokens": "edb185a8a95eec7f1177ea1328a2285548f48d2612b1a96228d68e791f410845",
+    "subscribeLive": "c63d8698efd5b52fe762b9e59c3931b926bfb829f79cf9feea4d669936f28836",
+    "chargeLive": "e0b56e790b51d161d3c6eed33de743a5ae47f08bf9460b6103db050e633c9d02",
+    "subscribePro": "ceea85af0e6d1fa79f122265bff5af88f627e868aeab0c35eebe57190ccbd6fe",
+    "cancelPro": "a43b9e06b3b2be45da29d659e56be9dacfac7195a55e9c88b90339b892465795"
+  },
+  "subscriptions": {
+    "live": {
+      "planId": "live",
+      "seed": {
+        "txHash": "edb185a8a95eec7f1177ea1328a2285548f48d2612b1a96228d68e791f410845",
+        "outputIndex": 0
+      },
+      "admin": "f4a9902a71f927cbd65a242722bce79c5c57581c88fad95175cac33c",
+      "anchor": 1796919388000
+    },
+    "proCancelled": {
+      "planId": "pro",
+      "seed": {
+        "txHash": "c63d8698efd5b52fe762b9e59c3931b926bfb829f79cf9feea4d669936f28836",
+        "outputIndex": 2
+      },
+      "admin": "f4a9902a71f927cbd65a242722bce79c5c57581c88fad95175cac33c",
+      "anchor": 1796919489000
+    }
+  }
+}
