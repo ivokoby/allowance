@@ -1,52 +1,85 @@
 <script setup lang="ts">
+/**
+ * Spending for AI agents: the agent does not get a wallet, it gets a
+ * permission on its owner's wallet. This page shows one such budget, what was
+ * billed against it, the on-chain rule refusing a payment over it, and the agent
+ * asking its owner for more.
+ */
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Bot, ShieldAlert } from 'lucide-vue-next'
-import { allowance } from '@/services'
+import { ArrowUpRight, BellRing, ShieldAlert } from 'lucide-vue-next'
+import { allowance, ask, mode, type Verdict } from '@/services'
 import PeriodMeter from '@/components/PeriodMeter.vue'
+import PixelIcon from '@/components/PixelIcon.vue'
+import ChainVerdict from '@/components/ChainVerdict.vue'
+import { GLYPHS } from '@/lib/pixel'
 import { availableNow, periodEnd, spentThisPeriod } from '@/lib/period'
-import { chainMessage, formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
+import { formatCountdown, formatDateTime, formatInterval, formatUnits, shortHash } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
-import { network } from '@/config'
+import { explorerTx, network } from '@/config'
 
 const now = useNow()
-const explorer = network.name === 'mainnet' ? 'https://cardanoscan.io' : `https://${network.name}.cardanoscan.io`
+const symbol = computed(() => allowance.token.symbol)
+const loading = computed(() => mode.value === 'live' && !allowance.sync.ready)
 
-const agentPlans = computed(() => allowance.plans().filter((p) => p.persona === 'agent'))
+/** The budget on screen: the visitor's own agent if they have one, else any on chain. */
 const budget = computed(() => {
-  const s = allowance
-    .subscriptions()
-    .filter((x) => x.status === 'active' && agentPlans.value.some((p) => p.id === x.planId))
-    .sort((a, b) => b.charges.length - a.charges.length || b.anchor - a.anchor)[0]
-  if (!s) return null
-  const plan = allowance.plan(s.planId)!
-  const merchant = allowance.merchants().find((m) => m.id === plan.merchantId)!
-  const t = Math.max(now.value, s.anchor)
-  const spent = spentThisPeriod({ anchor: s.anchor, interval: plan.interval }, s.state, t)
-  const left = availableNow({ anchor: s.anchor, interval: plan.interval, maxSpend: plan.price }, s.state, t)
-  const end = periodEnd(s.anchor, plan.interval, t)
-  const week = s.charges.filter((c) => c.at >= end - plan.interval)
-  return { s, plan, merchant, spent, left, end, week }
+  const own = allowance.account()
+  const account = own?.rows.some((r) => r.kind === 'agent') ? own : allowance.accounts().find((a) => a.rows.some((r) => r.kind === 'agent'))
+  const row = account?.rows.find((r) => r.kind === 'agent')
+  if (!account || !row) return null
+  const t = Math.max(now.value, row.anchor)
+  const p = { anchor: row.anchor, interval: row.interval, maxSpend: row.maxSpend }
+  const end = periodEnd(row.anchor, row.interval, t)
+  const bills = allowance.events().filter((e) => e.accountId === account.id && e.kind === 'charge' && e.label === row.label && e.period === end)
+  return { account, row, spent: spentThisPeriod(p, row.state, t), left: availableNow(p, row.state, t), end, bills }
 })
 
-const busy = ref(false)
-const result = ref<{ ok: boolean; text: string } | null>(null)
-
+const verdict = ref<Verdict | null>(null)
+const asking = ref(false)
+const error = ref('')
 async function overspend() {
   const b = budget.value
   if (!b) return
-  busy.value = true
-  result.value = null
-  const ask = b.left + 10_000_000n
+  asking.value = true
+  verdict.value = null
+  error.value = ''
   try {
-    await allowance.charge(b.s.id, ask)
-    result.value = { ok: false, text: 'The chain accepted a charge over the budget. This should never happen.' }
+    verdict.value = await allowance.attempt(b.row.id, 'over')
   } catch (e) {
-    result.value = { ok: true, text: `Asked for ${formatUnits(ask)} tUSD with ${formatUnits(b.left)} left. ${chainMessage(e)}` }
+    error.value = e instanceof Error ? e.message : 'The transaction could not be built'
   } finally {
-    busy.value = false
+    asking.value = false
   }
 }
+
+/** The agent asks its owner for a bigger budget: a request the owner approves or denies. */
+const asked = ref(false)
+function askForMore() {
+  const b = budget.value
+  if (!b || !b.row.spenderKey) return
+  ask(
+    {
+      from: b.row.title,
+      label: b.row.label,
+      title: b.row.title,
+      spenderKey: b.row.spenderKey,
+      recipient: b.row.recipient,
+      maxSpend: b.row.maxSpend * 2n,
+      interval: b.row.interval,
+      reason: 'This period’s budget is almost used and three tasks are waiting.',
+      replaces: b.row.label,
+    },
+    symbol.value,
+  )
+  asked.value = true
+}
+
+const fits = [
+  { what: 'Model and search APIs, billed per call', cap: '50 / 7 days' },
+  { what: 'Messaging: SMS and WhatsApp, billed per message', cap: '200 / 30 days' },
+  { what: 'Compute: GPUs rented per job', cap: '500 / 7 days' },
+]
 </script>
 
 <template>
@@ -54,117 +87,144 @@ async function overspend() {
     <div class="page-head">
       <div>
         <p class="label"><i class="sq" style="background: var(--c-queue)" />AI agents</p>
-        <h1 class="h-lg">A budget your agent <span class="it">cannot exceed</span></h1>
-        <p class="c-dim lead">For the owner of an AI agent: how much it spent this week, on what, and how much is left. Live from the chain.</p>
+        <h1 class="h-lg">Your agent spends from your wallet, <span class="it">up to a limit</span></h1>
+        <p class="c-dim lead">Not another wallet for the agent to hold. A permission on yours: this much per period, only to this provider, revoked whenever you want.</p>
+      </div>
+      <div class="actions">
+        <RouterLink to="/wallet" class="btn btn--line btn--sm">Give an agent a budget</RouterLink>
       </div>
     </div>
 
-    <div class="grid">
-      <section class="story">
-        <p class="c-muted">
-          An agent that pays for APIs on its own should not hold an open wallet. Its owner opens an Allowance to one provider instead: the provider bills the
-          agent’s usage as it goes, and the chain stops every charge past the weekly budget. The owner can cancel at any time and gets the rest back.
-        </p>
-        <ol class="how">
-          <li><span class="tagline"><i class="sq" style="background: var(--c-sub)" />Owner</span><span class="c-muted">deposits once and sets the weekly cap</span></li>
-          <li><span class="tagline"><i class="sq" style="background: var(--c-queue)" />Agent</span><span class="c-muted">works; never touches the keys or the money</span></li>
-          <li><span class="tagline"><i class="sq" style="background: var(--c-merchant)" />Provider</span><span class="c-muted">bills each task, only to its own address</span></li>
-          <li><span class="tagline"><i class="sq" style="background: var(--c-rule)" />Chain</span><span class="c-muted"><code>token_period_limit</code> refuses anything over the cap</span></li>
-        </ol>
-        <div>
-          <p class="label">Where it fits</p>
-          <ul class="uses">
-            <li><span>Research agent paying search and model APIs per call</span><span class="c-dim">50 / week</span></li>
-            <li><span>Support bot sending SMS or WhatsApp messages</span><span class="c-dim">200 / month</span></li>
-            <li><span>Shopping agent restocking office supplies</span><span class="c-dim">300 / month</span></li>
-            <li><span>Marketing agent buying ads</span><span class="c-dim">100 / day</span></li>
-            <li><span>Agent renting GPUs when a job needs them</span><span class="c-dim">500 / week</span></li>
-          </ul>
+    <div v-if="loading" class="card big" aria-busy="true"><p class="big__num skeleton">00 of 50</p></div>
+
+    <div v-else-if="!budget" class="card empty">
+      <PixelIcon :pattern="GLYPHS.robot" :px="6" :gap="1" motion="scan" color="#eab308" />
+      <p>No agent has a budget yet.</p>
+      <RouterLink to="/wallet" class="btn btn--line btn--sm">Give an agent a budget</RouterLink>
+    </div>
+
+    <template v-else>
+      <section class="card big">
+        <div class="big__head">
+          <span class="big__icon"><PixelIcon :pattern="GLYPHS.robot" :px="5" :gap="1" motion="scan" color="#eab308" /></span>
+          <div>
+            <h2 class="h-md">{{ budget.row.title }}</h2>
+            <p class="c-dim">pays only {{ budget.row.payee }} · signs with key <code>{{ shortHash(budget.row.spenderKey ?? '', 8, 4) }}</code></p>
+          </div>
+          <span v-if="mode === 'sandbox'" class="badge badge--sim">Sandbox</span>
+          <span v-else class="badge badge--live"><i class="sq pulse" style="background: var(--c-token)" />Live on {{ network.label }}</span>
         </div>
-        <p class="c-dim">
-          Why a cap: an agent can loop, be tricked by a malicious page, or leak its key. With an open wallet any of these drains it; here the worst case is one
-          period’s cap with one provider, and the owner can cancel at once.
-        </p>
-        <div class="cta">
-          <RouterLink v-if="agentPlans[0]" :to="`/subscribe/${agentPlans[0].id}`" class="btn btn--line btn--sm">Give an agent a budget</RouterLink>
-          <span class="c-dim small">or run <code>just agent-demo</code>: an agent works through four tasks on preprod until the chain stops it.</span>
-        </div>
+
+        <p class="big__num"><span class="amt">{{ formatUnits(budget.spent) }}</span> <small>of {{ formatUnits(budget.row.maxSpend) }} {{ symbol }} / {{ formatInterval(budget.row.interval) }}</small></p>
+        <PeriodMeter :spent="budget.spent" :limit="budget.row.maxSpend" :cells="64" color="var(--c-queue)" />
+
+        <dl class="facts">
+          <div><dt>Left this period</dt><dd class="amt">{{ formatUnits(budget.left) }} {{ symbol }}</dd></div>
+          <div><dt>Resets in</dt><dd>{{ formatCountdown(budget.end - now) }}</dd></div>
+          <div><dt>Owner’s wallet</dt><dd>{{ formatUnits(budget.account.balance) }} {{ symbol }} <span class="c-dim">out of the agent’s reach beyond the budget</span></dd></div>
+        </dl>
       </section>
 
-      <section class="live">
-        <div v-if="!budget" class="empty">
-          <Bot :size="20" :stroke-width="1.5" />
-          <p>No agent budget on chain yet.</p>
-          <RouterLink v-if="agentPlans[0]" :to="`/subscribe/${agentPlans[0].id}`" class="btn btn--line btn--sm">Give an agent a budget</RouterLink>
-        </div>
-
-        <template v-else>
-          <div class="head">
-            <span class="tagline"><i class="sq" :style="{ background: budget.merchant.color }" />{{ budget.merchant.name }} · {{ budget.plan.title }}</span>
-            <span class="c-dim mono">{{ shortHash(budget.s.walletAddress, 14, 6) }}</span>
-          </div>
-
-          <div class="big">
-            <span class="big__num amt">{{ formatUnits(budget.spent) }}</span>
-            <span class="c-dim">of <span class="amt">{{ formatUnits(budget.plan.price) }} tUSD</span> this {{ formatInterval(budget.plan.interval) }}</span>
-          </div>
-          <PeriodMeter :spent="budget.spent" :limit="budget.plan.price" :cells="50" color="var(--c-queue)" />
-          <dl class="facts">
-            <div><dt>Left this period</dt><dd class="amt">{{ formatUnits(budget.left) }} tUSD</dd></div>
-            <div><dt>Resets</dt><dd>{{ formatIn(budget.end - now) }}</dd></div>
-            <div><dt>Still in the owner’s wallet</dt><dd class="amt">{{ formatUnits(budget.s.balance) }} tUSD</dd></div>
-          </dl>
-
-          <div>
-            <p class="label">Usage billed this period</p>
-            <p v-if="!budget.week.length" class="c-dim">Nothing yet.</p>
-            <ul class="bills">
-              <li v-for="c in budget.week" :key="c.txHash">
-                <span class="amt">{{ formatUnits(c.amount) }} tUSD</span>
-                <span class="c-dim">{{ new Date(c.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) }}</span>
-                <a :href="`${explorer}/transaction/${c.txHash}`" target="_blank" rel="noopener" class="mono c-muted">{{ shortHash(c.txHash) }}</a>
-              </li>
-            </ul>
-          </div>
+      <div class="grid">
+        <section>
+          <div class="section-title"><h2 class="h-md">Billed this period</h2><span class="label">each line is a transaction</span></div>
+          <p v-if="!budget.bills.length" class="c-dim">Nothing yet.</p>
+          <ul class="bills">
+            <li v-for="c in budget.bills" :key="c.id">
+              <i class="sq" style="background: var(--c-mint)" />
+              <span class="amt">{{ formatUnits(c.amount ?? 0n) }} {{ symbol }}</span>
+              <span class="c-dim">{{ formatDateTime(c.at) }}</span>
+              <a v-if="mode === 'live'" :href="explorerTx(c.txHash)" target="_blank" rel="noopener" class="link mono">{{ shortHash(c.txHash, 6, 4) }} <ArrowUpRight :size="12" :stroke-width="1.5" /></a>
+              <span v-else class="c-dim mono">simulated</span>
+            </li>
+            <li v-if="verdict?.refused" class="bills__no">
+              <i class="sq" style="background: var(--c-warn)" />
+              <span>{{ formatUnits(verdict.asked) }} {{ symbol }}</span>
+              <span>refused by the on-chain rule</span>
+              <span class="mono">never landed</span>
+            </li>
+          </ul>
 
           <div class="try">
-            <button class="btn btn--line btn--sm" :disabled="busy" @click="overspend">
-              <ShieldAlert :stroke-width="1.5" /> {{ busy ? 'Asking the chain…' : 'Bill 10 tUSD past the budget' }}
-            </button>
-            <small class="c-dim">Builds the provider’s charge and lets the on-chain rule decide. Nothing is signed.</small>
+            <button class="btn btn--line btn--sm" :disabled="asking" @click="overspend"><ShieldAlert :stroke-width="1.5" /> Bill past the budget</button>
+            <small class="c-dim">Builds the real payment and runs the contract on it. Nothing is signed.</small>
           </div>
-          <p v-if="result" :class="result.ok ? 'ok' : 'err'">{{ result.ok ? 'Refused by the chain. ' : '' }}{{ result.text }}</p>
-        </template>
-      </section>
-    </div>
+          <div class="verdict-slot"><ChainVerdict :verdict="verdict" :busy="asking" :symbol="symbol" :error="error" /></div>
+        </section>
+
+        <section class="more">
+          <div class="section-title"><h2 class="h-md">When it needs more, it asks</h2></div>
+          <p class="c-muted">The agent cannot raise its own limit. It sends its owner a request; the owner sees exactly what would change and approves or denies it.</p>
+          <div class="try">
+            <button class="btn btn--line btn--sm" :disabled="asked" @click="askForMore"><BellRing :stroke-width="1.5" /> {{ asked ? 'Request sent' : `Simulate: ask for ${formatUnits(budget.row.maxSpend * 2n)} ${symbol}` }}</button>
+            <RouterLink v-if="asked" to="/wallet#requests" class="link">Review it in the wallet</RouterLink>
+          </div>
+
+          <div class="how">
+            <p class="label">Who does what</p>
+            <ol>
+              <li><span class="tagline"><i class="sq" style="background: var(--c-sub)" />Owner</span><span class="c-muted">sets the budget with one signature</span></li>
+              <li><span class="tagline"><i class="sq" style="background: var(--c-queue)" />Agent</span><span class="c-muted">signs each payment with its own key</span></li>
+              <li><span class="tagline"><i class="sq" style="background: var(--c-merchant)" />Provider</span><span class="c-muted">is the only address that can be paid</span></li>
+              <li><span class="tagline"><i class="sq" style="background: var(--c-rule)" />Chain</span><span class="c-muted">refuses anything over the budget</span></li>
+            </ol>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <section class="section fits">
+      <div>
+        <p class="label">Where it fits</p>
+        <ul class="uses">
+          <li v-for="f in fits" :key="f.what"><span>{{ f.what }}</span><span class="amt">{{ f.cap }}</span></li>
+        </ul>
+      </div>
+      <div>
+        <p class="label">For builders</p>
+        <pre class="codebox">// the agent (or its provider) bills usage against the budget
+await chargeUsage(ctx, account, { label: 'research-agent' }, 12_000_000n)
+// over the budget: the transaction is invalid, nothing moves</pre>
+        <p class="c-dim why">An agent can loop, be tricked by a page, or leak its key. With a wallet of its own, any of these drains it. Here the worst case is one period’s budget, with one provider.</p>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .lead { margin-top: 10px; max-width: 620px; line-height: 1.6; }
-.grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 64px; align-items: start; }
-.story { display: grid; gap: 24px; }
-.how li { display: grid; grid-template-columns: 120px 1fr; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.how li:first-child { border-top: 1px solid var(--line); }
+.big { display: grid; gap: 18px; padding: 26px; }
+.big__head { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; }
+.big__icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; background: rgba(234, 179, 8, .09); border: 1px solid rgba(234, 179, 8, .22); }
+.big__num { font-size: clamp(48px, 8vw, 88px); letter-spacing: -0.045em; line-height: 1; }
+.big__num small { font-size: 15px; letter-spacing: 0; color: var(--g2); }
+.facts { display: flex; flex-wrap: wrap; gap: 10px 40px; padding-top: 16px; border-top: 1px solid var(--line); }
+.facts dt { font-size: 12px; color: var(--g2); }
+.facts dd { margin-top: 2px; }
+.empty.card { padding: 48px 24px; }
+.grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; align-items: start; padding: 36px 0; border-bottom: 1px solid var(--line); }
+.bills { display: grid; border-top: 1px solid var(--line); }
+.bills li { display: grid; grid-template-columns: 8px 110px 1fr auto; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.bills__no { color: var(--c-warn); animation: shake 380ms var(--ease); }
+@keyframes shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.try { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.verdict-slot { margin-top: 16px; }
+.more { display: grid; gap: 6px; }
+.how { margin-top: 28px; }
+.how ol { margin-top: 10px; border-top: 1px solid var(--line); }
+.how li { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fits { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; }
 .uses { display: grid; margin-top: 10px; border-top: 1px solid var(--line); }
-.uses li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-.cta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.small { font-size: 12px; }
-.live { display: grid; gap: 24px; padding-left: 40px; border-left: 1px solid var(--line); }
-.head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.big { display: flex; align-items: baseline; gap: 12px; }
-.big__num { font-size: 56px; letter-spacing: -0.045em; line-height: 1; }
-.facts { display: grid; }
-.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.facts div:first-child { border-top: 1px solid var(--line); }
-.facts dt { color: var(--g1); }
-.bills { display: grid; gap: 8px; margin-top: 10px; }
-.bills li { display: grid; grid-template-columns: 100px 1fr auto; gap: 12px; }
-.try { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.ok { color: var(--c-token); font-size: 12px; }
+.uses li { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.codebox { margin: 10px 0 14px; white-space: pre-wrap; word-break: normal; line-height: 1.6; }
+.why { max-width: 520px; }
 @media (max-width: 860px) {
-  .grid { grid-template-columns: 1fr; gap: 40px; }
-  .live { padding-left: 0; border-left: 0; padding-top: 28px; border-top: 1px solid var(--line); }
-  .how li { grid-template-columns: 1fr; gap: 4px; }
+  .big { padding: 20px; }
+  .big__head { grid-template-columns: auto 1fr; }
+  .big__head .badge { grid-column: 1 / -1; justify-self: start; }
+  .grid, .fits { grid-template-columns: 1fr; gap: 36px; }
+  .bills li { grid-template-columns: 8px 1fr auto; }
+  .bills li > :nth-child(3) { grid-column: 2; grid-row: 2; font-size: 12px; }
+  .how li { grid-template-columns: 1fr; gap: 2px; }
 }
 </style>

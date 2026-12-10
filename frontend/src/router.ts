@@ -7,7 +7,8 @@ export const router = createRouter({
     { path: '/plans', name: 'plans', component: () => import('./views/Plans.vue') },
     { path: '/subscribe', redirect: '/plans' },
     { path: '/subscribe/:planId', name: 'checkout', component: () => import('./views/Checkout.vue') },
-    { path: '/subscriptions', name: 'subscriptions', component: () => import('./views/Subscriptions.vue') },
+    { path: '/wallet', name: 'wallet', component: () => import('./views/Wallet.vue') },
+    { path: '/subscriptions', redirect: '/wallet' },
     { path: '/merchant/new', name: 'merchant-new', component: () => import('./views/MerchantNew.vue') },
     { path: '/merchant/:merchantId?', name: 'merchant', component: () => import('./views/Merchant.vue') },
     { path: '/agent', name: 'agent', component: () => import('./views/Agent.vue') },
@@ -15,5 +16,5 @@ export const router = createRouter({
     { path: '/transparency', redirect: '/security' },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
-  scrollBehavior: (to) => (to.hash ? { el: to.hash, top: 56 } : { top: 0 }),
+  scrollBehavior: (to, _from, saved) => saved ?? (to.hash ? { el: to.hash, top: 72 } : { top: 0 }),
 })

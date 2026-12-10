@@ -1,7 +1,9 @@
 /* Allowance — dark, terminal-like UI.
    Hierarchy comes from size and grey, not weight. Flat accents only ever mean
-   one thing each (see the --c-* tokens). No gradients, blur, shadows on cards,
-   or pill shapes: separators are 1px lines, indicators are 8px squares. */
+   one thing each (see the --c-* tokens). Lists are rows separated by 1px
+   lines; the few things a person owns or must decide on (the wallet, an
+   allowance, a verdict, a notification) are cards: a flat surface with a 1px
+   border. Indicators are 8px squares, never pills. */
 @import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap');
 
 :root {
@@ -14,6 +16,7 @@
   --line: rgba(255, 255, 255, 0.07);
   --line2: rgba(255, 255, 255, 0.12);
   --active: rgba(255, 255, 255, 0.055);
+  --surface: #0a0a0a;
 
   /* Accents — one meaning each, everywhere */
   --c-token: #22c55e;    /* stablecoin balance / money in */
@@ -132,6 +135,20 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
 .note--warn { border-color: var(--c-queue); }
 .codebox { font-family: var(--mono); font-size: 12px; background: var(--active); padding: 10px 12px; border-radius: 4px; word-break: break-all; color: var(--g1); }
 
+/* Cards: the wallet, an allowance, a request */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.card--pad { padding: 20px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 4px; font-size: 11px; color: var(--g1); background: var(--active); white-space: nowrap; }
+.badge--live { color: var(--c-mint); background: rgba(34, 197, 94, .1); }
+.badge--sim { color: var(--c-queue); background: rgba(234, 179, 8, .1); }
+.badge--warn { color: var(--c-warn); background: rgba(239, 68, 68, .1); }
+.pulse { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.link { display: inline-flex; align-items: center; gap: 6px; color: var(--g1); }
+.link:hover { color: var(--fg); }
+.skeleton { background: linear-gradient(90deg, var(--g4) 0%, #242424 50%, var(--g4) 100%); background-size: 200% 100%; animation: sheen 1.4s linear infinite; border-radius: 4px; color: transparent !important; }
+@keyframes sheen { to { background-position: -200% 0; } }
+
 /* Popover (reka-ui) */
 .ui-pop { z-index: 100; min-width: 260px; padding: 6px; border-radius: 8px; background: #0c0c0c; border: 1px solid var(--line2); box-shadow: 0 16px 40px rgba(0, 0, 0, .55); animation: ui-in 120ms ease; outline: none; }
 .ui-pop__title { padding: 6px 8px 6px; font-size: 11px; color: var(--g2); }
@@ -150,6 +167,13 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
   .stat:nth-child(3) { padding-left: 0; border-left: 0; }
   .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
   .page-head { flex-direction: column; align-items: flex-start; }
+  .page { padding-top: 24px; padding-bottom: 56px; }
+  /* Tables become stacked cards: each cell says what it is. */
+  .table--stack thead { display: none; }
+  .table--stack, .table--stack tbody, .table--stack tr, .table--stack td { display: block; width: 100%; }
+  .table--stack tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .table--stack td { padding: 3px 0; border: 0; text-align: left !important; }
+  .table--stack td[data-label]::before { content: attr(data-label); display: inline-block; min-width: 110px; color: var(--g2); font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }

@@ -2,11 +2,11 @@
 import { computed, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { ArrowRight, Check, Plus, Trash2 } from 'lucide-vue-next'
-import { allowance } from '@/services'
+import { allowance, mode } from '@/services'
 import { useWallet } from '@/wallet/useWallet'
 import WalletButton from '@/components/WalletButton.vue'
-import { formatInterval, shortHash } from '@/lib/format'
-import { network } from '@/config'
+import { formatInterval, parseUnits as units, shortHash } from '@/lib/format'
+import { explorerTx } from '@/config'
 
 const router = useRouter()
 const wallet = useWallet()
@@ -29,15 +29,6 @@ const done = ref<{ merchantId: string; txHash: string } | null>(null)
 
 const existing = computed(() => allowance.ownMerchant())
 
-/** "12.5" → 12_500_000 units (6 decimals); null when it is not a positive amount. */
-function units(text: string): bigint | null {
-  const t = text.trim()
-  if (!/^\d+(\.\d{1,6})?$/.test(t)) return null
-  const [whole, frac = ''] = t.split('.')
-  const v = BigInt(whole!) * 1_000_000n + BigInt(frac.padEnd(6, '0'))
-  return v > 0n ? v : null
-}
-
 const problem = computed(() => {
   if (!name.value.trim()) return 'Give your shop a name.'
   if (name.value.trim().length > 40) return 'Keep the name under 40 characters.'
@@ -48,8 +39,6 @@ const problem = computed(() => {
   }
   return ''
 })
-
-const explorer = computed(() => (network.name === 'mainnet' ? 'https://cardanoscan.io' : `https://${network.name}.cardanoscan.io`))
 
 async function launch() {
   if (problem.value) {
@@ -65,7 +54,7 @@ async function launch() {
     )
     done.value = { merchantId: merchant.id, txHash }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Could not open the shop'
+    error.value = e instanceof Error ? e.message.split('. ')[0]! : 'Could not open the shop'
   } finally {
     busy.value = false
   }
@@ -84,15 +73,15 @@ async function launch() {
     <div class="grid">
       <section class="intro">
         <p class="c-muted">
-          One transaction, signed by your wallet, does two things: it makes your key the only one allowed to charge your subscribers, and it publishes your
-          plans on chain so anyone can find them and subscribe. No account, no server.
+          One transaction, signed by your wallet, makes your key the one that decides who may charge for you and publishes your plans on chain, where
+          anyone can find them and subscribe. No account, no bank, no card network.
         </p>
         <ol class="how">
-          <li><span class="tagline"><i class="sq" style="background: var(--c-merchant)" />Settings</span><span class="c-muted">your key becomes the only one that can charge</span></li>
+          <li><span class="tagline"><i class="sq" style="background: var(--c-merchant)" />Settings</span><span class="c-muted">your key charges, and can add a collector’s key later</span></li>
           <li><span class="tagline"><i class="sq" style="background: var(--c-rule)" />Directory</span><span class="c-muted">your plans, readable by any app, signed by your key</span></li>
           <li><span class="tagline"><i class="sq" style="background: var(--c-token)" />Payouts</span><span class="c-muted">every charge goes to this wallet’s address</span></li>
         </ol>
-        <p class="note">About 4 tADA stays with the plans in the directory and 2 tADA with your Settings. You can publish new plans later.</p>
+        <p class="note">About 4 ADA stays with the plans in the directory and 2 ADA with your Settings. A charge costs about 0.41 ADA in network fees, whatever the amount.</p>
       </section>
 
       <section class="form">
@@ -100,9 +89,11 @@ async function launch() {
           <Check :size="20" :stroke-width="1.5" style="color: var(--c-token)" />
           <h2 class="h-md">{{ name }} is open</h2>
           <p class="c-muted">
-            Submitted in
-            <a :href="`${explorer}/transaction/${done.txHash}`" target="_blank" rel="noopener" class="mono">{{ shortHash(done.txHash) }}</a>.
-            It shows up for everyone in about 20 seconds.
+            <template v-if="mode === 'live'">
+              Submitted in <a :href="explorerTx(done.txHash)" target="_blank" rel="noopener" class="mono">{{ shortHash(done.txHash) }}</a>.
+              It shows up for everyone in about 20 seconds.
+            </template>
+            <template v-else>Simulated in the sandbox: your shop and its plans are in this browser only.</template>
           </p>
           <button class="btn btn--solid" @click="router.push(`/merchant/${done.merchantId}`)">Go to my dashboard <ArrowRight :stroke-width="1.5" /></button>
         </div>
@@ -127,21 +118,21 @@ async function launch() {
             <div class="row">
               <label class="field"><span>Price (tUSD)</span><input v-model="d.price" class="input" inputmode="decimal" /></label>
               <label class="field">
-                <span>Every</span>
+                <span>Per</span>
                 <select v-model.number="d.interval" class="input">
                   <option v-for="p in PERIODS" :key="p.ms" :value="p.ms">{{ p.label }}</option>
                 </select>
               </label>
               <label class="field"><span>Suggest pre-funding</span><input v-model.number="d.periods" class="input" type="number" min="1" max="24" /></label>
             </div>
-            <small class="c-dim">Subscribers allow at most {{ d.price || '0' }} tUSD every {{ formatInterval(d.interval) }}. The chain enforces it.</small>
+            <small class="c-dim">Subscribers allow at most <span class="amt">{{ d.price || '0' }} tUSD</span> / {{ formatInterval(d.interval) }}. The chain enforces it.</small>
           </div>
 
           <button v-if="drafts.length < 4" class="btn btn--line btn--sm add" @click="drafts.push(blank())"><Plus :stroke-width="1.5" /> Add a plan</button>
 
           <div class="cta">
-            <button v-if="wallet.connected.value" class="btn btn--solid btn--lg" :disabled="busy" @click="launch">
-              {{ busy ? 'Waiting for signature…' : 'Sign and open the shop' }} <ArrowRight v-if="!busy" :stroke-width="1.5" />
+            <button v-if="wallet.connected.value || mode === 'sandbox'" class="btn btn--solid btn--lg" :disabled="busy" @click="launch">
+              {{ busy ? 'Waiting…' : mode === 'sandbox' ? 'Open the shop in the sandbox' : 'Sign and open the shop' }} <ArrowRight v-if="!busy" :stroke-width="1.5" />
             </button>
             <template v-else>
               <WalletButton />

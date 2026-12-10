@@ -1,5 +1,5 @@
 /**
- * Period arithmetic, mirroring the on-chain `token_period_limit` rule
+ * Period arithmetic, mirroring the on-chain `allowances` rule
  * (spec/allowance.md): period k is [anchor + k·interval, anchor + (k+1)·interval),
  * and the rule's `period` value is the END of the period a time falls in.
  * All times are POSIX milliseconds.
@@ -14,7 +14,7 @@ export interface PeriodState {
 /** End of the period containing `t` — same formula as the validator. */
 export function periodEnd(anchor: number, interval: number, t: number): number {
   if (interval <= 0) throw new Error('interval must be positive')
-  if (t < anchor) throw new Error('time is before the subscription start')
+  if (t < anchor) throw new Error('time is before the allowance starts')
   return anchor + (Math.floor((t - anchor) / interval) + 1) * interval
 }
 

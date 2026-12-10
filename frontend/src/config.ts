@@ -16,3 +16,8 @@ export const blockfrostProjectId = import.meta.env.VITE_BLOCKFROST_PROJECT_ID?.t
 
 export const explorerAddress = (addr: string) => `${network.explorer}/address/${addr}`
 export const explorerTx = (hash: string) => `${network.explorer}/transaction/${hash}`
+export const explorerPolicy = (id: string) => `${network.explorer}/tokenPolicy/${id}`
+
+/** Where the source lives: the footer and the security page link to it. */
+export const repo = 'https://github.com/ivokoby/allowance'
+export const repoFile = (path: string) => `${repo}/blob/main/${path}`

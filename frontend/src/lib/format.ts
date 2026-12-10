@@ -18,7 +18,7 @@ export function chainMessage(e: unknown): string {
 }
 
 export function shortHash(s: string, head = 10, tail = 6): string {
-  return s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s
+  return s.length > head + tail + 1 ? `${s.slice(0, head)}…${tail > 0 ? s.slice(-tail) : ''}` : s
 }
 
 const UNITS: [number, string][] = [
@@ -50,4 +50,50 @@ export function formatIn(ms: number): string {
 
 export function formatDate(ms: number): string {
   return new Date(ms).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** A countdown: "02:13" under an hour, then "5 h", "29 days". */
+export function formatCountdown(ms: number): string {
+  if (ms <= 0) return '00:00'
+  if (ms < 3_600_000) {
+    const total = Math.ceil(ms / 1000)
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+  }
+  if (ms < 86_400_000) return `${Math.ceil(ms / 3_600_000)} h`
+  const d = Math.round(ms / 86_400_000)
+  return `${d} day${d === 1 ? '' : 's'}`
+}
+
+/** "just now", "4 min ago", "3 h ago", then the date. */
+export function formatAgo(at: number, now = Date.now()): string {
+  const ms = now - at
+  if (ms < 45_000) return 'just now'
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min ago`
+  if (ms < 86_400_000) return `${Math.round(ms / 3_600_000)} h ago`
+  return formatDate(at)
+}
+
+export function formatDateTime(ms: number): string {
+  return new Date(ms).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** "12.5" → 12_500_000 units (6 decimals); null when it is not a positive amount. */
+export function parseUnits(text: string, decimals = 6): bigint | null {
+  const t = text.trim()
+  if (!new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`).test(t)) return null
+  const [whole, frac = ''] = t.split('.')
+  const v = BigInt(whole!) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0'))
+  return v > 0n ? v : null
+}
+
+/** Save rows as a CSV file (values are quoted; a spreadsheet opens it as is). */
+export function downloadCsv(name: string, header: string[], rows: (string | number)[][]) {
+  const cell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
+  const text = [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

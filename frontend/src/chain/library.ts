@@ -1,37 +1,10 @@
 /**
- * Lazy loader for the transaction libraries (~6 MB with WASM). They are only
- * fetched when a screen actually needs them, so the landing page stays light.
+ * Lazy loader for the transaction library (~6 MB with WASM). It is only
+ * fetched when a screen actually needs the chain, so the first paint is light.
  */
-let cache: Promise<{
-  mesh: typeof import('@meshsdk/core')
-  lib: typeof import('@contracts-library/meshjs')
-}> | null = null
+let cache: Promise<{ mesh: typeof import('@meshsdk/core') }> | null = null
 
 export function loadChainLibraries() {
-  cache ??= Promise.all([import('@meshsdk/core'), import('@contracts-library/meshjs')]).then(([mesh, lib]) => ({
-    mesh,
-    lib,
-  }))
+  cache ??= import('@meshsdk/core').then((mesh) => ({ mesh }))
   return cache
-}
-
-export interface LibraryPiece {
-  name: string
-  role: string
-  available: boolean
-}
-
-/** The contracts-library builders Allowance composes, checked in the browser. */
-export async function libraryPieces(): Promise<LibraryPiece[]> {
-  const { lib } = await loadChainLibraries()
-  const pieces: [keyof typeof lib, string][] = [
-    ['smartWalletScript', 'The subscriber’s wallet: holds the funds, the subscriber is admin.'],
-    ['walletMintParts', 'Subscribe: create the wallet with its rules.'],
-    ['walletDepositParts', 'Top up the wallet.'],
-    ['walletSpendParts', 'Charge: the merchant spends within the rules.'],
-    ['walletCloseParts', 'Cancel: close the wallet, everything returns to the admin.'],
-    ['fullRecipientAllowListScript', 'Rule: payments only to the merchant’s address.'],
-    ['invokeWithdrawalScript', 'Runs a rule (ours included) as a withdraw-0 script.'],
-  ]
-  return pieces.map(([name, role]) => ({ name: String(name), role, available: typeof lib[name] === 'function' }))
 }

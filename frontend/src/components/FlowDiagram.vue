@@ -7,7 +7,8 @@
  * The diagram cycles through the use cases: one payment travels from the
  * payer, through the rules, to its recipient, while the hub reads out the
  * rule. A payment to an address that has no allowance is stopped at the hub.
- * Hover (or focus) a use case to play it.
+ * Hover (or focus) a use case to play it. On a narrow screen the same cycle
+ * is drawn top to bottom.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import PixelIcon from './PixelIcon.vue'
@@ -38,12 +39,10 @@ const payers: Payer[] = [
 ]
 
 const cases: UseCase[] = [
-  { title: 'Streaming', who: 'Northwind TV', price: '10 tUSD', period: '30 days', payer: 0, glyph: GLYPHS.play, motion: 'shimmer', color: '#3b82f6' },
-  { title: 'Creator membership', who: 'a podcast you support', price: '5 tUSD', period: '30 days', payer: 0, glyph: GLYPHS.heart, motion: 'beat', color: '#ec4899' },
-  { title: 'Pocket money', who: 'your kid’s wallet', price: '20 tUSD', period: '7 days', payer: 0, glyph: GLYPHS.star, motion: 'ripple', color: '#eab308' },
-  { title: 'AI agent budget', who: 'your research agent', price: '50 tUSD', period: '7 days', payer: 1, glyph: GLYPHS.robot, motion: 'scan', color: '#a855f7' },
-  { title: 'API usage', who: 'Atlas API', price: '25 tUSD', period: '7 days', payer: 1, glyph: GLYPHS.server, motion: 'rain', color: '#f59e0b' },
-  { title: 'Contributor payroll', who: 'a core developer', price: '2,000 tUSD', period: '30 days', payer: 2, glyph: GLYPHS.payroll, motion: 'orbit', color: '#2dd4bf' },
+  { title: 'Subscription', who: 'Northwind Studio', price: '10 tUSD', period: '30 days', payer: 0, glyph: GLYPHS.play, motion: 'shimmer', color: '#3b82f6' },
+  { title: 'Pay per use, capped', who: 'Atlas API', price: '25 tUSD', period: '7 days', payer: 1, glyph: GLYPHS.server, motion: 'rain', color: '#f59e0b' },
+  { title: 'AI agent budget', who: 'your agent’s provider', price: '50 tUSD', period: '7 days', payer: 1, glyph: GLYPHS.robot, motion: 'scan', color: '#eab308' },
+  { title: 'Team budget', who: 'a studio on retainer', price: '500 tUSD', period: '30 days', payer: 2, glyph: GLYPHS.payroll, motion: 'orbit', color: '#2dd4bf' },
   { title: 'Anyone else', who: 'no allowance', payer: 0, glyph: GLYPHS.blocked, motion: 'blink', color: '#ef4444', denied: true },
 ]
 
@@ -52,7 +51,7 @@ const HUB = { x: 480, y: 280, w: 200, h: 200 }
 const L_TILE_X = 150 // left tiles: [150, 194]
 const R_TILE_X = 790 // right tiles: [790, 834]
 const payerY = (i: number) => HUB.y + (i - 1) * 120
-const caseY = (i: number) => 64 + i * ((H - 104) / (cases.length - 1))
+const caseY = (i: number) => 96 + i * ((H - 168) / (cases.length - 1))
 
 function curve(x1: number, y1: number, x2: number, y2: number) {
   const mx = (x1 + x2) / 2
@@ -95,6 +94,8 @@ function frame(now: number) {
   if (!pin || !pout) return
   const p = e / (CYCLE * 0.82) // 0..1 = full trip, then a short rest
   stopped.value = false
+  // On a narrow screen the SVG is not rendered and has no geometry to follow.
+  if (!pin.getBoundingClientRect().width && !pout.getBoundingClientRect().width) return
   if (p <= 0.5) {
     const pt = pin.getPointAtLength((p / 0.5) * pin.getTotalLength())
     dot.value = { x: pt.x, y: pt.y, opacity: 1, red: false }
@@ -131,7 +132,8 @@ const isActivePayer = (i: number) => current.value.payer === i
 </script>
 
 <template>
-  <svg class="flow" :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="Any wallet owner — a person, a company or a DAO — can give someone an allowance: a fixed amount per period, only to them. Streaming, memberships, pocket money, AI agent budgets, API usage and payroll all work the same way; anyone without an allowance is rejected.">
+  <div class="flowbox">
+  <svg class="flow" :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="Any wallet owner, a person, a company or a DAO, can give someone an allowance: a fixed amount per period, only to them. Subscriptions, capped usage billing, AI agent budgets and team budgets all work the same way; anyone without an allowance is rejected.">
     <!-- connectors: dim by default, the active route lights up -->
     <g fill="none" stroke-linecap="round">
       <path
@@ -183,7 +185,7 @@ const isActivePayer = (i: number) => current.value.payer === i
     </g>
 
     <!-- right: who may charge, and how much -->
-    <text :x="R_TILE_X" y="22" class="head">Who can charge · how much</text>
+    <text :x="R_TILE_X" y="40" class="head">Who can charge · how much</text>
     <g
       v-for="(c, i) in cases"
       :key="c.title"
@@ -207,6 +209,35 @@ const isActivePayer = (i: number) => current.value.payer === i
       <text v-else :x="W" :y="caseY(i) + 5" text-anchor="end" class="price red">blocked</text>
     </g>
   </svg>
+
+  <!-- narrow screens: the same cycle, top to bottom -->
+  <div class="flow-m" aria-hidden="true">
+    <div class="m-payers">
+      <span v-for="(p, i) in payers" :key="p.title" class="m-payer" :class="{ on: isActivePayer(i) }">
+        <PixelIcon :pattern="p.glyph" :px="3" :gap="1" :motion="p.motion" :color="p.color" />{{ p.title }}
+      </span>
+    </div>
+    <i class="m-wire" :class="{ deny: current.denied }" />
+    <div class="m-hub" :class="{ deny: current.denied }">
+      <PixelIcon :pattern="GLYPHS.vault" :px="8" :gap="1" motion="orbit" :speed="0.8" :color="current.denied ? '#ef4444' : '#22c55e'" />
+      <div>
+        <p class="m-hub__k">{{ current.denied ? 'No allowance' : current.title }}</p>
+        <p v-if="!current.denied" class="m-hub__price"><span class="amt">{{ current.price }}</span> <small>/ {{ current.period }}</small></p>
+        <p v-else class="m-hub__price" style="color: #ef4444">Rejected</p>
+        <p class="m-hub__who">{{ current.denied ? 'the transaction is invalid' : 'only to ' + current.who }}</p>
+      </div>
+    </div>
+    <i class="m-wire" :class="{ deny: current.denied }" />
+    <ul class="m-cases">
+      <li v-for="(c, i) in cases" :key="c.title" :class="{ on: active === i }" @click="play(i); release()">
+        <PixelIcon :pattern="c.glyph" :px="4" :gap="1" :motion="c.motion" :color="c.color" />
+        <span class="m-case__t" :style="c.denied ? { color: '#ef4444' } : undefined">{{ c.title }}</span>
+        <span v-if="c.price" class="m-case__p"><span class="amt">{{ c.price }}</span> <small>/ {{ c.period }}</small></span>
+        <span v-else class="m-case__p" style="color: #ef4444">blocked</span>
+      </li>
+    </ul>
+  </div>
+  </div>
 </template>
 
 <style scoped>
@@ -241,7 +272,30 @@ const isActivePayer = (i: number) => current.value.payer === i
 .red { fill: #ef4444; }
 .pay { transition: fill 150ms; }
 
+.flow-m { display: none; }
+@media (max-width: 860px) {
+  .flow { display: none; }
+  .flow-m { display: grid; justify-items: center; }
+  .m-payers { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .m-payer { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); background: #0c0c0c; font-size: 12px; color: var(--g2); transition: color 300ms, border-color 300ms; }
+  .m-payer.on { color: var(--fg); border-color: rgba(134, 239, 172, .5); }
+  .m-wire { width: 2px; height: 28px; background-image: repeating-linear-gradient(180deg, rgba(134, 239, 172, .75) 0 3px, transparent 3px 8px); background-size: 2px 16px; animation: fall .7s linear infinite; }
+  .m-wire.deny { background-image: repeating-linear-gradient(180deg, rgba(239, 68, 68, .7) 0 3px, transparent 3px 8px); }
+  @keyframes fall { to { background-position: 0 16px; } }
+  .m-hub { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; width: 100%; padding: 18px; border-radius: 16px; background: #08100b; border: 1px solid rgba(34, 197, 94, .3); transition: border-color 200ms, background-color 200ms; }
+  .m-hub.deny { background: #140808; border-color: rgba(239, 68, 68, .55); }
+  .m-hub__k { font-weight: 500; }
+  .m-hub__price { font-size: 22px; letter-spacing: -0.02em; line-height: 1.2; }
+  .m-hub__price small { font-size: 13px; color: var(--g1); }
+  .m-hub__who { font-size: 12px; color: var(--g2); }
+  .m-cases { width: 100%; display: grid; border-top: 1px solid var(--line); }
+  .m-cases li { display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); opacity: .55; transition: opacity 300ms; }
+  .m-cases li.on { opacity: 1; }
+  .m-case__t { font-weight: 500; }
+  .m-case__p small { color: var(--g2); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .wire.on { animation: none; }
+  .wire.on, .m-wire { animation: none; }
 }
 </style>
