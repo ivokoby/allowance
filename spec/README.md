@@ -21,5 +21,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`allowance.md`](allowance.md): the Allowance protocol (non-custodial
+  recurring payments on contracts-library smart wallets).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+  generated project. It will be removed once Allowance replaces the example.
