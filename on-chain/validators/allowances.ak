@@ -1,54 +1,48 @@
 //// Validator for the `allowances` smart wallet spender script: the table of
-//// permissions of one Allowance account. See `lib/allowance/table.ak` for the
-//// rules.
+//// permissions of every Allowance account. See `lib/allowance/table.ak` for
+//// the rules.
 ////
-//// Same shape as contracts-library's reference spender validators
-//// (Apache-2.0): pinned to one wallet by its credential and NFT name, with its
-//// state in the wallet datum's `spenders` map.
+//// It is a withdraw-0 script in the sense of contracts-library's smart wallet
+//// (Apache-2.0): an account lists its hash in its `spenders` and
+//// `depositors` maps, and the account validator requires it to run. Unlike
+//// the library's reference spender scripts, it is not pinned to one wallet:
+//// `wallet` is the shared account script, so this script is deployed and
+//// registered once and serves every account.
 
 use aiken/interval
 use allowance/table.{
-  Action, Allowance, Charge, Key, Manage, Receipt, initial_table_valid,
-  max_anchor_lag, validate_charge, validate_manage,
+  AccountState, Action, Allowance, Charge, Key, Manage, Open, Receipt, TopUp,
+  validate_charge, validate_manage, validate_open, validate_top_up,
+  wallet_token_name,
 }
 use cardano/address.{Credential, Script, VerificationKey, from_script}
-use cardano/assets.{AssetName}
+use cardano/assets
 use cardano/certificate.{Certificate, RegisterCredential, UnregisterCredential}
 use cardano/transaction.{
-  InlineDatum, Input, Output, OutputReference, Transaction, placeholder,
+  InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use contracts_library/smart_wallet/types.{WalletDatum}
-use contracts_library/smart_wallet/withdrawal
 
-validator allowances(
-  wallet: Credential,
-  wallet_token_name: AssetName,
-  owner: Credential,
-) {
-  /// Registering the script's stake credential requires a valid first table
-  /// in the new wallet datum (`initial_table_valid`). Unregistering is
-  /// accepted only when the script leaves the wallet (on `Close`), which
-  /// refunds the registration deposit.
-  publish(_redeemer: Data, certificate: Certificate, self: Transaction) {
-    withdrawal.reference_publish(
-      certificate,
-      self,
-      wallet,
-      wallet_token_name,
-      withdrawal.Spender,
-      fn(table) { initial_table_valid(table, self.validity_range) },
-    )
+validator allowances(wallet: Credential) {
+  /// Anyone may register the script's stake credential (it must be
+  /// registered for withdrawals to run). Nothing else is ever published:
+  /// the script can never be unregistered, so it keeps working for every
+  /// account, and it never delegates.
+  publish(_redeemer: Data, certificate: Certificate, _self: Transaction) {
+    when certificate is {
+      RegisterCredential { .. } -> True
+      _ -> False
+    }
   }
 
-  /// Runs on every `Spend` of the account: the owner manages it, or a
-  /// spender charges one row.
+  /// Runs whenever an account is created, spent or topped up.
   withdraw(action: Action, account: Credential, self: Transaction) {
     expect Script(own_hash) = account
     when action is {
-      Manage ->
-        validate_manage(self, wallet, wallet_token_name, own_hash, owner)
-      Charge { index } ->
-        validate_charge(self, wallet, wallet_token_name, own_hash, index)
+      Open -> validate_open(self, wallet, own_hash)
+      Manage -> validate_manage(self, wallet, own_hash)
+      Charge { index } -> validate_charge(self, wallet, own_hash, index)
+      TopUp -> validate_top_up(self, wallet, own_hash)
     }
   }
 
@@ -59,7 +53,7 @@ validator allowances(
 
 // ----------------------------------------------------------------- tests
 // These run the validator's handlers themselves (not only the logic module),
-// with the parameters applied, the way the ledger calls them.
+// with the parameter applied, the way the ledger calls them.
 
 const t_own = #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -73,14 +67,18 @@ const t_merchant = #"00000000000000000000000000000000000000000000000000000002"
 
 const t_payout = #"00000000000000000000000000000000000000000000000000000003"
 
-const t_nft = "allowance"
-
 const t_interval = 300_000
 
 const t_price = 10
 
 /// A row that starts at this instant (POSIX ms).
 const t_anchor = 1_700_000_000_000
+
+const t_seed =
+  OutputReference {
+    transaction_id: #"1111111111111111111111111111111111111111111111111111111111111111",
+    output_index: 0,
+  }
 
 fn t_row(anchor: Int, period: Int, acc_spend: Int) -> Allowance {
   Allowance {
@@ -98,14 +96,22 @@ fn t_row(anchor: Int, period: Int, acc_spend: Int) -> Allowance {
 }
 
 fn t_wallet_output(tusd: Int, table: List<Allowance>) -> Output {
-  let data: Data = table
+  let state: Data = AccountState {
+    owner: VerificationKey(t_owner),
+    seed: t_seed,
+    table,
+  }
+  let stateless: Data = 0
   Output {
     address: from_script(t_wallet),
     value: assets.from_lovelace(3_000_000)
-      |> assets.add(t_wallet, t_nft, 1)
+      |> assets.add(t_wallet, wallet_token_name, 1)
       |> assets.add(t_tusd, "tUSD", tusd),
     datum: InlineDatum(
-      WalletDatum { spenders: [Pair(t_own, data)], depositors: [] },
+      WalletDatum {
+        spenders: [Pair(t_own, state)],
+        depositors: [Pair(t_own, stateless)],
+      },
     ),
     reference_script: None,
   }
@@ -121,117 +127,89 @@ fn t_wallet_input(tusd: Int, table: List<Allowance>) -> Input {
   }
 }
 
-fn t_publish(certificate: Certificate, self: Transaction) -> Bool {
-  allowances.publish(
-    Script(t_wallet),
-    t_nft,
-    VerificationKey(t_owner),
-    Void,
-    certificate,
-    self,
-  )
+fn t_publish(certificate: Certificate) -> Bool {
+  allowances.publish(Script(t_wallet), Void, certificate, placeholder)
 }
 
-fn t_register() -> Certificate {
-  RegisterCredential { credential: Script(t_own), deposit: Never }
+test publish_register_accepted() {
+  t_publish(RegisterCredential { credential: Script(t_own), deposit: Never })
 }
 
-/// The transaction that creates the account with `table`, valid over
-/// `[lower, upper]`.
-fn t_create(lower: Int, upper: Int, table: List<Allowance>) -> Transaction {
-  Transaction {
-    ..placeholder,
-    outputs: [t_wallet_output(30, table)],
-    validity_range: interval.between(lower, upper),
-  }
-}
-
-test publish_register_with_an_empty_table_accepted() {
-  t_publish(t_register(), t_create(t_anchor, t_anchor + 120_000, []))
-}
-
-test publish_register_with_a_fresh_row_accepted() {
-  t_publish(
-    t_register(),
-    t_create(t_anchor, t_anchor + 120_000, [t_row(t_anchor, 0, 0)]),
-  )
-}
-
-test publish_register_with_a_future_row_accepted() {
-  // A free trial: the first period starts one day after subscribing.
-  t_publish(
-    t_register(),
-    t_create(t_anchor, t_anchor + 120_000, [t_row(t_anchor + 86_400_000, 0, 0)]),
-  )
-}
-
-test publish_register_with_a_backdated_row_rejected() fail {
-  // The row starts one hour before the transaction.
-  t_publish(
-    t_register(),
-    t_create(t_anchor, t_anchor + 120_000, [t_row(t_anchor - 3_600_000, 0, 0)]),
-  )
-}
-
-test publish_register_past_the_anchor_limit_rejected() fail {
-  t_publish(
-    t_register(),
-    t_create(t_anchor, t_anchor + max_anchor_lag + 1, [t_row(t_anchor, 0, 0)]),
-  )
-}
-
-test publish_register_without_upper_bound_rejected() fail {
-  t_publish(
-    t_register(),
-    Transaction {
-      ..placeholder,
-      outputs: [t_wallet_output(30, [t_row(t_anchor, 0, 0)])],
-      validity_range: interval.after(t_anchor),
-    },
-  )
-}
-
-test publish_register_with_a_spent_row_rejected() fail {
-  t_publish(
-    t_register(),
-    t_create(t_anchor, t_anchor + 120_000, [t_row(t_anchor, 0, 5)]),
-  )
-}
-
-test publish_unregister_on_close_accepted() {
-  // Close: the wallet input lists the script and there is no wallet output.
-  t_publish(
-    UnregisterCredential { credential: Script(t_own), refund: Never },
-    Transaction {
-      ..placeholder,
-      inputs: [t_wallet_input(30, [t_row(t_anchor, 0, 0)])],
-      validity_range: interval.between(t_anchor, t_anchor + 120_000),
-    },
-  )
-}
-
-test publish_unregister_while_still_listed_rejected() fail {
-  // Unregistering out of band would block every charge: the wallet keeps the
-  // script in its datum.
-  t_publish(
-    UnregisterCredential { credential: Script(t_own), refund: Never },
-    Transaction {
-      ..placeholder,
-      inputs: [t_wallet_input(30, [t_row(t_anchor, 0, 0)])],
-      outputs: [t_wallet_output(30, [t_row(t_anchor, 0, 0)])],
-      validity_range: interval.between(t_anchor, t_anchor + 120_000),
-    },
-  )
+test publish_unregister_rejected() {
+  // Unregistering would stop every account: nobody can.
+  !t_publish(UnregisterCredential { credential: Script(t_own), refund: Never })
 }
 
 fn t_withdraw(action: Action, self: Transaction) -> Bool {
-  allowances.withdraw(
-    Script(t_wallet),
-    t_nft,
-    VerificationKey(t_owner),
-    action,
-    Script(t_own),
-    self,
+  allowances.withdraw(Script(t_wallet), action, Script(t_own), self)
+}
+
+/// The transaction that opens the account with `table`, valid over
+/// `[lower, upper]`, signed by `signers`.
+fn t_open(
+  lower: Int,
+  upper: Int,
+  table: List<Allowance>,
+  signers: List<ByteArray>,
+) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: t_seed,
+        output: Output {
+          address: address.from_verification_key(t_owner),
+          value: assets.from_lovelace(50_000_000),
+          datum: NoDatum,
+          reference_script: None,
+        },
+      },
+    ],
+    outputs: [t_wallet_output(30, table)],
+    mint: assets.from_asset(t_wallet, wallet_token_name, 1),
+    validity_range: interval.between(lower, upper),
+    extra_signatories: signers,
+  }
+}
+
+test withdraw_open_accepted() {
+  t_withdraw(
+    Open,
+    t_open(t_anchor, t_anchor + 120_000, [t_row(t_anchor, 0, 0)], [t_owner]),
+  )
+}
+
+test withdraw_open_by_someone_else_rejected() {
+  !t_withdraw(
+    Open,
+    t_open(t_anchor, t_anchor + 120_000, [t_row(t_anchor, 0, 0)], [t_merchant]),
+  )
+}
+
+test withdraw_open_with_a_backdated_row_rejected() {
+  // The row starts one hour before the transaction.
+  !t_withdraw(
+    Open,
+    t_open(
+      t_anchor,
+      t_anchor + 120_000,
+      [t_row(t_anchor - 3_600_000, 0, 0)],
+      [t_owner],
+    ),
+  )
+}
+
+test withdraw_open_as_manage_rejected() fail {
+  // `Manage` needs an account to spend: it cannot stand in for `Open` and
+  // skip the checks on the first state.
+  t_withdraw(
+    Manage,
+    t_open(
+      t_anchor,
+      t_anchor + 120_000,
+      [t_row(t_anchor - 3_600_000, 0, 0)],
+      [t_owner],
+    ),
   )
 }
 
@@ -255,7 +233,7 @@ fn t_charge(
         value: assets.from_lovelace(1_200_000)
           |> assets.add(t_tusd, "tUSD", before - after),
         datum: InlineDatum(
-          Receipt { wallet: t_wallet, label: "pro", period: next.period },
+          Receipt { account: t_seed, label: "pro", period: next.period },
         ),
         reference_script: None,
       },
@@ -309,9 +287,38 @@ test withdraw_charge_in_next_period_accepted() {
 
 test withdraw_charge_as_manage_rejected() fail {
   // The merchant labels its charge `Manage` to skip the budget: that action
-  // needs the owner's signature.
+  // needs the owner's authorization.
   t_withdraw(
     Manage,
+    t_charge(
+      t_anchor + 1_000,
+      t_anchor + 60_000,
+      30,
+      0,
+      t_row(t_anchor, 0, 0),
+      t_row(t_anchor, 0, 0),
+    ),
+  )
+}
+
+test withdraw_charge_as_top_up_rejected() {
+  // `TopUp` lets nothing leave.
+  !t_withdraw(
+    TopUp,
+    t_charge(
+      t_anchor + 1_000,
+      t_anchor + 60_000,
+      30,
+      20,
+      t_row(t_anchor, 0, 0),
+      t_row(t_anchor, 0, 0),
+    ),
+  )
+}
+
+test withdraw_charge_as_open_rejected() fail {
+  t_withdraw(
+    Open,
     t_charge(
       t_anchor + 1_000,
       t_anchor + 60_000,
@@ -336,11 +343,28 @@ test withdraw_manage_by_the_owner_accepted() {
   )
 }
 
+test withdraw_top_up_by_anyone_accepted() {
+  t_withdraw(
+    TopUp,
+    Transaction {
+      ..placeholder,
+      inputs: [t_wallet_input(30, [t_row(t_anchor, 0, 0)])],
+      outputs: [t_wallet_output(45, [t_row(t_anchor, 0, 0)])],
+    },
+  )
+}
+
+test withdraw_without_an_account_rejected() fail {
+  // Run on its own, the script approves nothing.
+  t_withdraw(
+    Manage,
+    Transaction { ..placeholder, extra_signatories: [t_owner] },
+  )
+}
+
 test withdraw_from_a_stake_key_rejected() fail {
   allowances.withdraw(
     Script(t_wallet),
-    t_nft,
-    VerificationKey(t_owner),
     Manage,
     VerificationKey(t_own),
     placeholder,

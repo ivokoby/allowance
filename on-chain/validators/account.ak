@@ -1,59 +1,50 @@
 //// The Allowance account: a smart wallet whose only authority over spending
-//// is its delegated rules.
+//// is its delegated rules, deployed once and shared by every account.
 ////
 //// This is a fork of contracts-library's reference `smart_wallet` validator
-//// (v0.2.0, Apache-2.0), built from the same reusable predicates in
-//// `contracts_library/smart_wallet`. What changes:
+//// (v0.2.0, Apache-2.0). It keeps the library's `WalletDatum` (delegated
+//// `spenders` and `depositors` scripts), its redeemers, and its `Deposit`
+//// and withdrawal checks. What changes:
 ////
-//// 1. No M-of-N signature floor read from a Settings UTxO. The reference
-////    wallet lets one fixed group of members spend, so a wallet can serve one
-////    merchant. Here a spend is authorized by the wallet's spender rules
-////    alone: the `allowances` rule decides, row by row, who may take what. One
-////    account can then serve many merchants and agents.
-//// 2. A spend needs at least one spender rule. Without the signature floor,
-////    a wallet with no rules would be open to anyone; this one is closed.
-//// 3. `UpdatePermissions` is refused. The rules of an account are fixed when
-////    it is created; to change them the owner closes it and opens a new one.
-////    Merchants can rely on the rules they verified, and the script is smaller,
-////    which makes every charge cheaper.
-//// 4. A spend may add lovelace to the wallet, and nothing else. The wallet
-////    datum grows when the owner adds a row to the table, and a bigger UTxO
-////    must hold more lovelace; this lets the same transaction bring it. Every
-////    other asset still enters only through `Deposit` and its rules.
+//// 1. No parameters. The reference wallet is one script per wallet (a seed
+////    output and an admin are compiled in), so every transaction carries
+////    its own copy of the code. This script is the same for everyone: it is
+////    stored once on chain and every transaction refers to it, which makes
+////    a charge much cheaper. An account is a UTxO at this script holding one
+////    NFT of this script's policy; the NFT proves the UTxO was created
+////    through `Mint`, with its rules run on its first state.
+//// 2. No M-of-N signature floor and no admin. A spend is authorized by the
+////    account's spender rules alone: the `allowances` rule decides, row by
+////    row, who may take what, and it knows the account's owner. One account
+////    can then serve many merchants and agents.
+//// 3. A spend needs at least one spender rule. Without the signature floor,
+////    a wallet with no rules would be open to anyone.
+//// 4. `UpdatePermissions` is refused. The rules of an account are fixed when
+////    it is created; merchants can rely on the rules they verified.
+//// 5. What a spend may move is left to the spender rules (the reference
+////    wallet never lets a spend add value). The owner can then add a
+////    subscription and fund it in one transaction.
+//// 6. `Close` is authorized by the spender rules too, and burns the NFT.
+////    Rules are shared, so nothing is unregistered.
+//// 7. One account per transaction (`single_input`).
 
 use aiken/collection/list
-use cardano/address.{Credential, Script, VerificationKey, from_script}
-use cardano/assets.{AssetName, PolicyId}
-use cardano/certificate.{Certificate, RegisterCredential, UnregisterCredential}
+use allowance/table.{wallet_token_name}
+use allowance/wallet
+use cardano/address.{Credential, Script, from_script}
+use cardano/assets.{PolicyId}
 use cardano/transaction.{
-  InlineDatum, Input, NoDatum, Output, OutputReference, Publish, Transaction,
-  find_input, placeholder,
+  InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, find_input,
+  placeholder,
 }
 use contracts_library/smart_wallet/checks
-use contracts_library/smart_wallet/mint.{validate_burn, validate_mint}
+use contracts_library/smart_wallet/mint.{validate_burn}
 use contracts_library/smart_wallet/types.{
   Burn, Close, Deposit, Mint, MintRedeemer, Spend, SpendRedeemer,
   UpdatePermissions, WalletDatum,
 }
 
-/// More lovelace than will ever exist (the supply is capped at 45 * 10^15).
-const max_lovelace = 45_000_000_000_000_000
-
-/// A wallet UTxO is identified by the NFT minted under this script's own
-/// policy (one-shot, via `seed_utxo`). Its datum carries the delegated
-/// `spenders` and `depositors` maps.
-///
-/// - `Spend`: every spender rule in the datum runs and approves, and the
-///   wallet survives at the same address, without gaining value, with the
-///   same rules.
-/// - `Deposit`: every depositor rule runs and approves; funds are only added.
-/// - `Close`: the `admin` authorizes, the NFT is burned and every rule is
-///   unregistered. Whatever the wallet holds is released.
-validator account(
-  seed_utxo: OutputReference,
-  wallet_token_name: AssetName,
-  admin: Credential,
-) {
+validator account {
   spend(
     datum: Option<WalletDatum>,
     redeemer: SpendRedeemer,
@@ -62,46 +53,39 @@ validator account(
   ) {
     expect Some(wallet_datum) = datum
     expect Some(own_input) = find_input(self.inputs, own_ref)
-    expect Script(own_hash) = own_input.output.address.payment_credential
+    let own = own_input.output.address.payment_credential
+    expect Script(own_hash) = own
     expect assets.has_nft(own_input.output.value, own_hash, wallet_token_name)
+    expect wallet.single_input(self, own)
+    let rules_approve = and {
+      !list.is_empty(wallet_datum.spenders),
+      checks.withdrawals_invoked(wallet_datum.spenders, self.withdrawals),
+    }
     when redeemer is {
+      // The spender rules run and approve, and the account continues.
       Spend -> and {
-          !list.is_empty(wallet_datum.spenders),
-          checks.withdrawals_invoked(wallet_datum.spenders, self.withdrawals),
-          checks.validate_spend_continuation(
+          rules_approve,
+          wallet.continuation(
             wallet_datum,
-            // The continuation may hold any amount of lovelace, and at most
-            // what the input holds of every other asset.
-            assets.add(
-              own_input.output.value,
-              assets.ada_policy_id,
-              assets.ada_asset_name,
-              max_lovelace,
-            ),
             own_input.output.address,
             own_hash,
             wallet_token_name,
             self,
           ),
         }
+      // The depositor rules run and approve; funds are only added.
       Deposit { out_ix } ->
         checks.validate_deposit(out_ix, own_ref, wallet_token_name, self)
-      Close -> checks.validate_close(admin, own_ref, self)
+      // The spender rules run and approve, and the NFT is burned.
+      Close -> rules_approve && wallet.burned(self, own_hash)
       UpdatePermissions { .. } -> False
     }
   }
 
   mint(redeemer: MintRedeemer, own_policy: PolicyId, self: Transaction) {
     when redeemer is {
-      Mint { out_ix } ->
-        validate_mint(
-          seed_utxo,
-          out_ix,
-          own_policy,
-          wallet_token_name,
-          admin,
-          self,
-        )
+      Mint { .. } ->
+        wallet.validate_creation(own_policy, wallet_token_name, self)
       Burn -> validate_burn(own_policy, self)
     }
   }
@@ -112,15 +96,10 @@ validator account(
 }
 
 // ----------------------------------------------------------------- tests
-// The handlers run with their parameters applied, the way the ledger calls
-// them. The library's own tests cover the predicates in depth; these cover
-// what this fork changes and the paths an account relies on.
-
-const t_seed =
-  OutputReference {
-    transaction_id: #"1111111111111111111111111111111111111111111111111111111111111111",
-    output_index: 0,
-  }
+// The handlers run the way the ledger calls them. The library's own tests
+// cover its predicates in depth; these cover what this fork changes and the
+// paths an account relies on. What a rule allows is tested in
+// `allowance/table`.
 
 const t_wallet_ref =
   OutputReference {
@@ -128,28 +107,32 @@ const t_wallet_ref =
     output_index: 0,
   }
 
-/// The account's own script hash (its policy and payment credential).
+const t_other_ref =
+  OutputReference {
+    transaction_id: #"3333333333333333333333333333333333333333333333333333333333333333",
+    output_index: 0,
+  }
+
+/// The account script's own hash (its policy and payment credential).
 const t_wallet = #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-/// The `allowances` rule and the deposit rule of this account.
+/// The `allowances` rule, and some other script.
 const t_rule = #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-const t_deposit_rule =
-  #"dddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+const t_other = #"dddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
 const t_tusd = #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-const t_admin = #"00000000000000000000000000000000000000000000000000000001"
+const t_owner = #"00000000000000000000000000000000000000000000000000000001"
 
 const t_stranger = #"00000000000000000000000000000000000000000000000000000009"
 
-const t_nft = "allowance"
-
-fn t_datum(table: Data) -> WalletDatum {
-  let none: Data = 0
+/// An account datum whose rule state is `state` (opaque to this validator).
+fn t_datum(state: Data) -> WalletDatum {
+  let stateless: Data = 0
   WalletDatum {
-    spenders: [Pair(t_rule, table)],
-    depositors: [Pair(t_deposit_rule, none)],
+    spenders: [Pair(t_rule, state)],
+    depositors: [Pair(t_rule, stateless)],
   }
 }
 
@@ -157,7 +140,7 @@ fn t_output(lovelace: Int, tusd: Int, datum: WalletDatum) -> Output {
   Output {
     address: from_script(t_wallet),
     value: assets.from_lovelace(lovelace)
-      |> assets.add(t_wallet, t_nft, 1)
+      |> assets.add(t_wallet, wallet_token_name, 1)
       |> assets.add(t_tusd, "tUSD", tusd),
     datum: InlineDatum(datum),
     reference_script: None,
@@ -176,18 +159,11 @@ fn t_spend(
   redeemer: SpendRedeemer,
   self: Transaction,
 ) -> Bool {
-  account.spend(
-    t_seed,
-    t_nft,
-    VerificationKey(t_admin),
-    Some(datum),
-    redeemer,
-    t_wallet_ref,
-    self,
-  )
+  account.spend(Some(datum), redeemer, t_wallet_ref, self)
 }
 
-/// A spend that takes 10 tUSD out, with `withdrawals` invoked.
+/// A spend that takes the account from 30 to 20 tUSD and moves its rule
+/// state from 0 to 1, with `withdrawals` invoked.
 fn t_payout(withdrawals: Pairs<Credential, Int>) -> Transaction {
   Transaction {
     ..placeholder,
@@ -197,11 +173,12 @@ fn t_payout(withdrawals: Pairs<Credential, Int>) -> Transaction {
   }
 }
 
+fn t_rule_runs() -> Pairs<Credential, Int> {
+  [Pair(Script(t_rule), 0)]
+}
+
 test spend_with_the_rule_invoked_accepted() {
-  // The rule ran (its withdrawal is there) and the wallet continues with the
-  // same rules and less value. Whether the payout is allowed is the rule's
-  // decision, tested in `allowance/table`.
-  t_spend(t_datum(0), Spend, t_payout([Pair(Script(t_rule), 0)]))
+  t_spend(t_datum(0), Spend, t_payout(t_rule_runs()))
 }
 
 test spend_without_the_rule_rejected() {
@@ -209,21 +186,20 @@ test spend_without_the_rule_rejected() {
 }
 
 test spend_with_another_script_invoked_rejected() {
-  !t_spend(t_datum(0), Spend, t_payout([Pair(Script(t_deposit_rule), 0)]))
+  !t_spend(t_datum(0), Spend, t_payout([Pair(Script(t_other), 0)]))
 }
 
-test spend_signed_by_the_admin_without_the_rule_rejected() {
+test spend_signed_by_the_owner_without_the_rule_rejected() {
   // Not even the owner's signature replaces the rules: there is no key floor.
   !t_spend(
     t_datum(0),
     Spend,
-    Transaction { ..t_payout([]), extra_signatories: [t_admin] },
+    Transaction { ..t_payout([]), extra_signatories: [t_owner] },
   )
 }
 
 test spend_of_a_wallet_without_rules_rejected() {
-  // With no spender rule nothing would guard the funds: such a wallet can
-  // only be closed by its admin.
+  // With no spender rule nothing would guard the funds.
   let open = WalletDatum { spenders: [], depositors: [] }
   !t_spend(
     open,
@@ -242,24 +218,37 @@ test spend_that_drops_the_rule_rejected() {
     t_datum(0),
     Spend,
     Transaction {
-      ..t_payout([Pair(Script(t_rule), 0)]),
+      ..t_payout(t_rule_runs()),
       outputs: [t_output(3_000_000, 20, stripped)],
     },
   )
 }
 
 test spend_that_swaps_the_rule_rejected() {
-  let none: Data = 0
-  let swapped = WalletDatum {
-    ..t_datum(0),
-    spenders: [Pair(t_deposit_rule, none)],
+  let any: Data = 0
+  let swapped = WalletDatum { ..t_datum(0), spenders: [Pair(t_other, any)] }
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction {
+      ..t_payout(t_rule_runs()),
+      outputs: [t_output(3_000_000, 20, swapped)],
+    },
+  )
+}
+
+test spend_that_adds_a_rule_rejected() {
+  let any: Data = 0
+  let more = WalletDatum {
+    ..t_datum(1),
+    spenders: [Pair(t_rule, any), Pair(t_other, any)],
   }
   !t_spend(
     t_datum(0),
     Spend,
     Transaction {
-      ..t_payout([Pair(Script(t_rule), 0)]),
-      outputs: [t_output(3_000_000, 20, swapped)],
+      ..t_payout(t_rule_runs()),
+      outputs: [t_output(3_000_000, 20, more)],
     },
   )
 }
@@ -270,52 +259,25 @@ test spend_that_changes_the_deposit_rules_rejected() {
     t_datum(0),
     Spend,
     Transaction {
-      ..t_payout([Pair(Script(t_rule), 0)]),
+      ..t_payout(t_rule_runs()),
       outputs: [t_output(3_000_000, 20, changed)],
     },
   )
 }
 
-test spend_that_adds_tokens_rejected() {
-  // Token additions go through `Deposit`, where the deposit rules run.
-  !t_spend(
-    t_datum(0),
-    Spend,
-    Transaction {
-      ..t_payout([Pair(Script(t_rule), 0)]),
-      outputs: [t_output(3_000_000, 31, t_datum(1))],
-    },
-  )
-}
-
-test spend_that_adds_lovelace_accepted() {
-  // The table grew by a row, so the wallet UTxO needs more lovelace.
+test spend_that_adds_value_is_left_to_the_rules() {
+  // The owner adds a row and funds it in one transaction: the rule decides.
   t_spend(
     t_datum(0),
     Spend,
     Transaction {
-      ..t_payout([Pair(Script(t_rule), 0)]),
-      outputs: [t_output(4_000_000, 30, t_datum(1))],
+      ..t_payout(t_rule_runs()),
+      outputs: [t_output(4_000_000, 45, t_datum(1))],
     },
   )
 }
 
-test spend_that_adds_another_token_rejected() {
-  let junk = Output {
-    ..t_output(3_000_000, 20, t_datum(1)),
-    value: assets.from_lovelace(3_000_000)
-      |> assets.add(t_wallet, t_nft, 1)
-      |> assets.add(t_tusd, "tUSD", 20)
-      |> assets.add(t_tusd, "junk", 1),
-  }
-  !t_spend(
-    t_datum(0),
-    Spend,
-    Transaction { ..t_payout([Pair(Script(t_rule), 0)]), outputs: [junk] },
-  )
-}
-
-test spend_that_moves_the_wallet_rejected() {
+test spend_that_moves_the_account_rejected() {
   let moved = Output {
     ..t_output(3_000_000, 20, t_datum(1)),
     address: address.with_delegation_key(from_script(t_wallet), t_stranger),
@@ -323,13 +285,61 @@ test spend_that_moves_the_wallet_rejected() {
   !t_spend(
     t_datum(0),
     Spend,
-    Transaction { ..t_payout([Pair(Script(t_rule), 0)]), outputs: [moved] },
+    Transaction { ..t_payout(t_rule_runs()), outputs: [moved] },
+  )
+}
+
+test spend_that_drops_the_nft_rejected() {
+  let bare = Output {
+    ..t_output(3_000_000, 20, t_datum(1)),
+    value: assets.from_lovelace(3_000_000) |> assets.add(t_tusd, "tUSD", 20),
+  }
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction { ..t_payout(t_rule_runs()), outputs: [bare] },
+  )
+}
+
+test spend_that_attaches_a_script_rejected() {
+  let heavy = Output {
+    ..t_output(3_000_000, 20, t_datum(1)),
+    reference_script: Some(t_other),
+  }
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction { ..t_payout(t_rule_runs()), outputs: [heavy] },
+  )
+}
+
+test spend_that_splits_the_account_rejected() {
+  // A second output at the script, without the NFT, could never be spent.
+  let stray = Output {
+    ..t_output(2_000_000, 5, t_datum(1)),
+    value: assets.from_lovelace(2_000_000) |> assets.add(t_tusd, "tUSD", 5),
+  }
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction {
+      ..t_payout(t_rule_runs()),
+      outputs: [t_output(3_000_000, 15, t_datum(1)), stray],
+    },
+  )
+}
+
+test spend_without_a_continuation_rejected() {
+  !t_spend(
+    t_datum(0),
+    Spend,
+    Transaction { ..t_payout(t_rule_runs()), outputs: [] },
   )
 }
 
 test spend_of_a_utxo_without_the_nft_rejected() fail {
-  // Anyone can send a UTxO to the wallet address; without the NFT it is not
-  // the account and nothing can spend it.
+  // Anyone can send a UTxO to the script address; without the NFT it is not
+  // an account and nothing can spend it.
   let fake = Input {
     output_reference: t_wallet_ref,
     output: Output {
@@ -342,15 +352,27 @@ test spend_of_a_utxo_without_the_nft_rejected() fail {
   t_spend(
     t_datum(0),
     Spend,
+    Transaction { ..placeholder, inputs: [fake], withdrawals: t_rule_runs() },
+  )
+}
+
+test two_accounts_in_one_transaction_rejected() fail {
+  // One run of the rule and one continuing output would stand for both.
+  let second = Input {
+    output_reference: t_other_ref,
+    output: t_output(3_000_000, 500, t_datum(0)),
+  }
+  t_spend(
+    t_datum(0),
+    Spend,
     Transaction {
-      ..placeholder,
-      inputs: [fake],
-      withdrawals: [Pair(Script(t_rule), 0)],
+      ..t_payout(t_rule_runs()),
+      inputs: [t_input(3_000_000, 30, t_datum(0)), second],
     },
   )
 }
 
-test update_permissions_refused_even_for_the_admin() {
+test update_permissions_refused() {
   !t_spend(
     t_datum(0),
     UpdatePermissions { out_ix: 0 },
@@ -358,12 +380,13 @@ test update_permissions_refused_even_for_the_admin() {
       ..placeholder,
       inputs: [t_input(3_000_000, 30, t_datum(0))],
       outputs: [t_output(3_000_000, 30, t_datum(0))],
-      extra_signatories: [t_admin],
+      withdrawals: t_rule_runs(),
+      extra_signatories: [t_owner],
     },
   )
 }
 
-/// A deposit that takes the wallet from 30 to `after` tUSD.
+/// A deposit that takes the account from 30 to `after` tUSD.
 fn t_deposit(after: Int, withdrawals: Pairs<Credential, Int>) -> Transaction {
   Transaction {
     ..placeholder,
@@ -373,93 +396,83 @@ fn t_deposit(after: Int, withdrawals: Pairs<Credential, Int>) -> Transaction {
   }
 }
 
-test deposit_with_the_deposit_rule_accepted() {
-  // Anyone may add funds, as long as the deposit rule approves.
-  t_spend(
-    t_datum(0),
-    Deposit { out_ix: 0 },
-    t_deposit(40, [Pair(Script(t_deposit_rule), 0)]),
-  )
+test deposit_with_the_rule_invoked_accepted() {
+  t_spend(t_datum(0), Deposit { out_ix: 0 }, t_deposit(40, t_rule_runs()))
 }
 
-test deposit_without_the_deposit_rule_rejected() {
+test deposit_without_the_rule_rejected() {
   !t_spend(t_datum(0), Deposit { out_ix: 0 }, t_deposit(40, []))
 }
 
 test deposit_that_takes_funds_rejected() {
-  !t_spend(
-    t_datum(0),
-    Deposit { out_ix: 0 },
-    t_deposit(29, [Pair(Script(t_deposit_rule), 0)]),
-  )
+  !t_spend(t_datum(0), Deposit { out_ix: 0 }, t_deposit(29, t_rule_runs()))
 }
 
-test deposit_that_rewrites_the_table_rejected() {
+test deposit_that_rewrites_the_state_rejected() {
   // A deposit must keep the spender rules and their data exactly as they are.
   !t_spend(
     t_datum(0),
     Deposit { out_ix: 0 },
     Transaction {
-      ..t_deposit(40, [Pair(Script(t_deposit_rule), 0)]),
+      ..t_deposit(40, t_rule_runs()),
       outputs: [t_output(3_000_000, 40, t_datum(1))],
     },
   )
 }
 
-fn t_unregister(hash: ByteArray) -> Certificate {
-  UnregisterCredential { credential: Script(hash), refund: Never }
-}
-
-/// Close: the NFT is burned and both rules are unregistered.
-fn t_close(signers: List<ByteArray>) -> Transaction {
+/// Close: the account is spent, nothing continues, the NFT is burned.
+fn t_close(withdrawals: Pairs<Credential, Int>) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [t_input(3_000_000, 30, t_datum(0))],
-    mint: assets.from_asset(t_wallet, t_nft, -1),
-    certificates: [t_unregister(t_rule), t_unregister(t_deposit_rule)],
-    extra_signatories: signers,
+    mint: assets.from_asset(t_wallet, wallet_token_name, -1),
+    withdrawals,
   }
 }
 
-test close_by_the_admin_accepted() {
-  t_spend(t_datum(0), Close, t_close([t_admin]))
+test close_with_the_rule_invoked_accepted() {
+  // Whether the closer is the owner is the rule's decision (`Manage`).
+  t_spend(t_datum(0), Close, t_close(t_rule_runs()))
 }
 
-test close_by_someone_else_rejected() {
-  !t_spend(t_datum(0), Close, t_close([t_stranger]))
-}
-
-test close_without_burning_the_nft_rejected() fail {
-  t_spend(
-    t_datum(0),
-    Close,
-    Transaction { ..t_close([t_admin]), mint: assets.zero },
-  )
-}
-
-test close_that_leaves_a_rule_registered_rejected() {
+test close_without_the_rule_rejected() {
   !t_spend(
     t_datum(0),
     Close,
-    Transaction { ..t_close([t_admin]), certificates: [t_unregister(t_rule)] },
+    Transaction { ..t_close([]), extra_signatories: [t_owner] },
   )
 }
 
-fn t_register(hash: ByteArray) -> Certificate {
-  RegisterCredential { credential: Script(hash), deposit: Never }
+test close_without_burning_the_nft_rejected() {
+  // The NFT must not survive outside an account.
+  !t_spend(
+    t_datum(0),
+    Close,
+    Transaction { ..t_close(t_rule_runs()), mint: assets.zero },
+  )
 }
 
-/// Create the account: the seed is spent, the NFT is minted into a wallet
-/// output whose rules are published in the same transaction.
-fn t_create(signers: List<ByteArray>) -> Transaction {
-  let void: Data = Void
+test close_that_mints_instead_rejected() {
+  !t_spend(
+    t_datum(0),
+    Close,
+    Transaction {
+      ..t_close(t_rule_runs()),
+      mint: assets.from_asset(t_wallet, wallet_token_name, 1),
+    },
+  )
+}
+
+/// Create an account: the NFT is minted into the only output at the script,
+/// and its rule runs.
+fn t_create() -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [
       Input {
-        output_reference: t_seed,
+        output_reference: t_other_ref,
         output: Output {
-          address: address.from_verification_key(t_admin),
+          address: address.from_verification_key(t_owner),
           value: assets.from_lovelace(50_000_000),
           datum: NoDatum,
           reference_script: None,
@@ -467,53 +480,30 @@ fn t_create(signers: List<ByteArray>) -> Transaction {
       },
     ],
     outputs: [t_output(3_000_000, 30, t_datum(0))],
-    mint: assets.from_asset(t_wallet, t_nft, 1),
-    certificates: [t_register(t_rule), t_register(t_deposit_rule)],
-    redeemers: [
-      Pair(Publish { at: 0, certificate: t_register(t_rule) }, void),
-      Pair(Publish { at: 1, certificate: t_register(t_deposit_rule) }, void),
-    ],
-    extra_signatories: signers,
+    mint: assets.from_asset(t_wallet, wallet_token_name, 1),
+    withdrawals: t_rule_runs(),
   }
 }
 
 fn t_mint(redeemer: MintRedeemer, self: Transaction) -> Bool {
-  account.mint(
-    t_seed,
-    t_nft,
-    VerificationKey(t_admin),
-    redeemer,
-    t_wallet,
-    self,
-  )
+  account.mint(redeemer, t_wallet, self)
 }
 
-test create_by_the_admin_accepted() {
-  t_mint(Mint { out_ix: 0 }, t_create([t_admin]))
+test create_with_the_rule_invoked_accepted() {
+  // The rule validates the first state (`Open`): owner, seed, fresh rows.
+  t_mint(Mint { out_ix: 0 }, t_create())
 }
 
-test create_without_the_admin_rejected() {
-  !t_mint(Mint { out_ix: 0 }, t_create([t_stranger]))
+test create_without_the_rule_rejected() {
+  // A listed rule that does not run never validated the first state.
+  !t_mint(Mint { out_ix: 0 }, Transaction { ..t_create(), withdrawals: [] })
 }
 
-test create_without_spending_the_seed_rejected() fail {
-  // The seed makes the NFT one-shot: no second account under this policy.
-  t_mint(Mint { out_ix: 0 }, Transaction { ..t_create([t_admin]), inputs: [] })
-}
-
-test create_with_an_unpublished_rule_rejected() {
-  // A rule that is listed but not registered here never ran its `publish`
-  // check, so its first table was never validated.
-  let void: Data = Void
+test create_without_rules_rejected() {
+  let open = WalletDatum { spenders: [], depositors: [] }
   !t_mint(
     Mint { out_ix: 0 },
-    Transaction {
-      ..t_create([t_admin]),
-      certificates: [t_register(t_deposit_rule)],
-      redeemers: [
-        Pair(Publish { at: 0, certificate: t_register(t_deposit_rule) }, void),
-      ],
-    },
+    Transaction { ..t_create(), outputs: [t_output(3_000_000, 30, open)] },
   )
 }
 
@@ -521,12 +511,68 @@ test create_minting_two_nfts_rejected() {
   !t_mint(
     Mint { out_ix: 0 },
     Transaction {
-      ..t_create([t_admin]),
-      mint: assets.from_asset(t_wallet, t_nft, 2),
+      ..t_create(),
+      mint: assets.from_asset(t_wallet, wallet_token_name, 2),
     },
   )
 }
 
+test create_minting_another_name_rejected() {
+  !t_mint(
+    Mint { out_ix: 0 },
+    Transaction { ..t_create(), mint: assets.from_asset(t_wallet, "other", 1) },
+  )
+}
+
+test create_keeping_the_nft_outside_the_script_rejected() {
+  // The NFT goes to a key address: it would be a loose proof of nothing.
+  let loose = Output {
+    ..t_output(3_000_000, 30, t_datum(0)),
+    address: address.from_verification_key(t_stranger),
+  }
+  !t_mint(Mint { out_ix: 0 }, Transaction { ..t_create(), outputs: [loose] })
+}
+
+test create_two_outputs_at_the_script_rejected() {
+  let bare = Output {
+    ..t_output(3_000_000, 0, t_datum(0)),
+    value: assets.from_lovelace(3_000_000),
+  }
+  !t_mint(
+    Mint { out_ix: 0 },
+    Transaction {
+      ..t_create(),
+      outputs: [t_output(3_000_000, 30, t_datum(0)), bare],
+    },
+  )
+}
+
+test create_while_spending_an_account_rejected() {
+  // Creation never mixes with a spend: the rule runs once, for one account.
+  !t_mint(
+    Mint { out_ix: 0 },
+    Transaction { ..t_create(), inputs: [t_input(3_000_000, 30, t_datum(0))] },
+  )
+}
+
+test create_with_a_script_attached_rejected() {
+  let heavy = Output {
+    ..t_output(3_000_000, 30, t_datum(0)),
+    reference_script: Some(t_other),
+  }
+  !t_mint(Mint { out_ix: 0 }, Transaction { ..t_create(), outputs: [heavy] })
+}
+
 test burn_of_one_nft_accepted() {
-  t_mint(Burn, t_close([t_admin]))
+  t_mint(Burn, t_close(t_rule_runs()))
+}
+
+test burn_of_two_nfts_rejected() {
+  !t_mint(
+    Burn,
+    Transaction {
+      ..t_close(t_rule_runs()),
+      mint: assets.from_asset(t_wallet, wallet_token_name, -2),
+    },
+  )
 }

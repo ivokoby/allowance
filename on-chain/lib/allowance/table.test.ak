@@ -1,10 +1,11 @@
 use aiken/interval.{Interval}
 use allowance/table.{
-  Allowance, Key, Members, Receipt, Spender, allowance_fresh, anchor_recent,
-  initial_table_valid, max_allowances, max_anchor_lag, period_end,
-  settings_token_name, table_valid, validate_charge, validate_manage,
+  AccountState, Allowance, Key, Members, Receipt, Spender, allowance_fresh,
+  anchor_recent, max_allowances, max_anchor_lag, period_end, settings_token_name,
+  table_valid, validate_charge, validate_manage, validate_open, validate_top_up,
+  wallet_token_name,
 }
-use cardano/address.{Address, Script, VerificationKey, from_script}
+use cardano/address.{Address, Credential, Script, VerificationKey, from_script}
 use cardano/assets.{Assets}
 use cardano/transaction.{
   Datum, InlineDatum, Input, NoDatum, Output, OutputReference, Transaction,
@@ -48,7 +49,20 @@ const stranger_key = #"00000000000000000000000000000000000000000000000000000009"
 const tx_id =
   #"0000000000000000000000000000000000000000000000000000000000000000"
 
-const wallet_token = "allowance"
+const wallet_token = wallet_token_name
+
+/// The output the account was opened with: its identity.
+const seed =
+  OutputReference {
+    transaction_id: #"1111111111111111111111111111111111111111111111111111111111111111",
+    output_index: 2,
+  }
+
+const other_seed =
+  OutputReference {
+    transaction_id: #"1111111111111111111111111111111111111111111111111111111111111111",
+    output_index: 3,
+  }
 
 /// Period length (ms). Small numbers keep the examples readable.
 const interval_ms = 1_000
@@ -112,12 +126,18 @@ fn funds(lovelace: Int, amount: Int) -> Assets {
 }
 
 fn datum_with(spenders: Pairs<ByteArray, Data>) -> Datum {
-  InlineDatum(WalletDatum { spenders, depositors: [] })
+  let stateless: Data = 0
+  InlineDatum(WalletDatum { spenders, depositors: [Pair(own_hash, stateless)] })
+}
+
+/// The rule's state for this account: its owner, its seed and `table`.
+fn state_of(owner: Credential, table: List<Allowance>) -> Data {
+  let d: Data = AccountState { owner, seed, table }
+  d
 }
 
 fn table_data(table: List<Allowance>) -> Data {
-  let d: Data = table
-  d
+  state_of(VerificationKey(owner_key), table)
 }
 
 /// The NFT-bearing wallet UTxO holding `value` and `table`.
@@ -148,7 +168,7 @@ fn payment(
   Output {
     address: recipient,
     value: funds(1_200_000, amount),
-    datum: InlineDatum(Receipt { wallet: wallet_policy, label, period }),
+    datum: InlineDatum(Receipt { account: seed, label, period }),
     reference_script: None,
   }
 }
@@ -172,7 +192,7 @@ fn tx(
 }
 
 fn check(t: Transaction, index: Int) -> Bool {
-  validate_charge(t, Script(wallet_policy), wallet_token, own_hash, index)
+  validate_charge(t, Script(wallet_policy), own_hash, index)
 }
 
 /// An honest charge of the merchant's row at instant `at`: the wallet goes
@@ -417,9 +437,9 @@ test other_token_outflow_rejected() fail {
   )
 }
 
-test decoy_output_without_nft_counts_as_outflow() fail {
-  // 200 tUSD moved to an output at the wallet address that does not carry the
-  // wallet NFT: it is not wallet money any more, so it counts as spent.
+test decoy_output_at_the_account_script_rejected() fail {
+  // 200 tUSD moved to a second output at the account script, without the
+  // NFT: a charge has exactly one output there, the account itself.
   let decoy = Output {
     address: from_script(wallet_policy),
     value: funds(2_000_000, 200),
@@ -548,7 +568,7 @@ test payment_with_another_accounts_receipt_rejected() fail {
   let foreign = Output {
     ..payment(payout(), 100, "pro", 11_500),
     datum: InlineDatum(
-      Receipt { wallet: other_policy, label: "pro", period: 11_500 },
+      Receipt { account: other_seed, label: "pro", period: 11_500 },
     ),
   }
   check(
@@ -880,22 +900,212 @@ test anchor_recent_far_past_anchor_rejected() {
   !anchor_recent(interval.between(now, now + 60_000), anchor)
 }
 
-test initial_table_may_be_empty() {
-  initial_table_valid(table_data([]), interval.after(0))
+// ------------------------------------------------------ opening an account
+
+/// The owner's own output, spent to open the account: its seed.
+fn seed_input() -> Input {
+  Input {
+    output_reference: seed,
+    output: Output {
+      address: address.from_verification_key(owner_key),
+      value: assets.from_lovelace(50_000_000),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
 }
 
-test initial_table_with_fresh_rows_accepted() {
-  initial_table_valid(table_data([row(0, 0), agent_row(0, 0)]), at_anchor())
+/// The transaction that opens the account with `table`, signed by `signers`.
+fn opening(table: List<Allowance>, signers: List<ByteArray>) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [seed_input()],
+    outputs: [wallet_output(funds(ada, 300), table)],
+    mint: nft(),
+    validity_range: at_anchor(),
+    extra_signatories: signers,
+  }
 }
 
-test initial_table_with_a_backdated_row_rejected() {
+fn open(t: Transaction) -> Bool {
+  validate_open(t, Script(wallet_policy), own_hash)
+}
+
+test open_with_an_empty_table_accepted() {
+  open(opening([], [owner_key]))
+}
+
+test open_with_fresh_rows_accepted() {
+  open(opening([row(0, 0), agent_row(0, 0)], [owner_key]))
+}
+
+test open_with_a_future_row_accepted() {
+  // A free trial: the first period starts one day after subscribing.
+  open(
+    opening(
+      [Allowance { ..row(0, 0), anchor: anchor + 86_400_000 }],
+      [owner_key],
+    ),
+  )
+}
+
+test open_without_the_owner_rejected() {
+  // Nobody opens an account in someone else's name, with rows of their own
+  // waiting for the owner's first deposit.
+  !open(opening([agent_row(0, 0)], [agent_key]))
+}
+
+test open_with_a_backdated_row_rejected() {
+  // A row that started an hour ago could be charged twice in a row.
   let old = Allowance { ..row(0, 0), anchor: anchor - 3_600_000 }
-  !initial_table_valid(table_data([old]), at_anchor())
+  !open(opening([old], [owner_key]))
 }
 
-test initial_table_that_is_not_a_table_rejected() fail {
-  let not_a_table: Data = 0
-  initial_table_valid(not_a_table, at_anchor())
+test open_with_a_spent_row_rejected() {
+  !open(opening([row(0, 5)], [owner_key]))
+}
+
+test open_without_an_upper_bound_rejected() {
+  !open(
+    Transaction {
+      ..opening([row(0, 0)], [owner_key]),
+      validity_range: interval.after(anchor),
+    },
+  )
+}
+
+test open_without_spending_the_seed_rejected() {
+  // The seed names the account: it must be an output this transaction
+  // spends, so no second account can carry it.
+  !open(
+    Transaction {
+      ..opening([row(0, 0)], [owner_key]),
+      inputs: [Input { ..seed_input(), output_reference: other_seed }],
+    },
+  )
+}
+
+test open_without_minting_the_nft_rejected() {
+  !open(Transaction { ..opening([row(0, 0)], [owner_key]), mint: assets.zero })
+}
+
+test open_while_spending_an_account_rejected() fail {
+  open(
+    Transaction {
+      ..opening([row(0, 0)], [owner_key]),
+      inputs: [seed_input(), wallet_input(funds(ada, 300), [row(0, 0)])],
+    },
+  )
+}
+
+test open_with_a_second_spender_rejected() fail {
+  // Another script listed next to this one would have to approve every
+  // spend, and could block charges or the owner.
+  let any: Data = 0
+  open(
+    Transaction {
+      ..opening([], [owner_key]),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          datum: datum_with(
+            [Pair(own_hash, table_data([])), Pair(other_policy, any)],
+          ),
+        },
+      ],
+    },
+  )
+}
+
+test open_with_another_depositor_rejected() {
+  let any: Data = 0
+  !open(
+    Transaction {
+      ..opening([], [owner_key]),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          datum: InlineDatum(
+            WalletDatum {
+              spenders: [Pair(own_hash, table_data([]))],
+              depositors: [Pair(other_policy, any)],
+            },
+          ),
+        },
+      ],
+    },
+  )
+}
+
+test open_without_a_depositor_rejected() fail {
+  // With no depositor rule anyone could push any token into the account.
+  open(
+    Transaction {
+      ..opening([], [owner_key]),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          datum: InlineDatum(
+            WalletDatum {
+              spenders: [Pair(own_hash, table_data([]))],
+              depositors: [],
+            },
+          ),
+        },
+      ],
+    },
+  )
+}
+
+test open_at_an_address_with_a_stake_key_rejected() {
+  // Every account sits at the same address, so anyone can find them all.
+  !open(
+    Transaction {
+      ..opening([], [owner_key]),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          address: address.with_delegation_key(
+            from_script(wallet_policy),
+            owner_key,
+          ),
+        },
+      ],
+    },
+  )
+}
+
+test open_with_a_state_that_is_not_one_rejected() fail {
+  let junk: Data = 0
+  open(
+    Transaction {
+      ..opening([], [owner_key]),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          datum: datum_with([Pair(own_hash, junk)]),
+        },
+      ],
+    },
+  )
+}
+
+test open_by_a_script_owner_accepted() {
+  // A treasury (a multisig, a DAO) owns the account: its script runs as a
+  // withdrawal instead of a signature.
+  let treasury = Script(other_policy)
+  open(
+    Transaction {
+      ..opening([], []),
+      outputs: [
+        Output {
+          ..wallet_output(funds(ada, 300), []),
+          datum: datum_with([Pair(own_hash, state_of(treasury, []))]),
+        },
+      ],
+      withdrawals: [Pair(treasury, 0)],
+    },
+  )
 }
 
 // ------------------------------------------------- the owner manages (table)
@@ -959,13 +1169,7 @@ test table_over_the_size_limit_rejected() {
 // --------------------------------------------- the owner manages (the spend)
 
 fn manage(t: Transaction) -> Bool {
-  validate_manage(
-    t,
-    Script(wallet_policy),
-    wallet_token,
-    own_hash,
-    VerificationKey(owner_key),
-  )
+  validate_manage(t, Script(wallet_policy), own_hash)
 }
 
 test owner_adds_a_row() {
@@ -1035,4 +1239,295 @@ test spender_type_is_part_of_the_row() {
   let a: Spender = Key { hash: merchant_key }
   let b: Spender = Members { settings_policy }
   a != b
+}
+
+test owner_adds_a_row_and_funds_it_at_once() {
+  // One signature: a new subscription and the money for it.
+  manage(
+    tx(
+      100,
+      [row(11_500, 100)],
+      [
+        wallet_output(
+          funds(ada + 500_000, 1_500),
+          [row(11_500, 100), agent_row(0, 0)],
+        ),
+      ],
+      at_anchor(),
+      [owner_key],
+    ),
+  )
+}
+
+test owner_cannot_hand_the_account_over() fail {
+  // The owner is fixed: a signed `Manage` cannot name a new one.
+  manage(
+    tx(
+      1_000,
+      [row(11_500, 100)],
+      [
+        Output {
+          ..wallet_output(funds(ada, 1_000), [row(11_500, 100)]),
+          datum: datum_with(
+            [
+              Pair(
+                own_hash,
+                state_of(VerificationKey(stranger_key), [row(11_500, 100)]),
+              ),
+            ],
+          ),
+        },
+      ],
+      interval.after(0),
+      [owner_key],
+    ),
+  )
+}
+
+test owner_cannot_change_the_seed() fail {
+  // The seed is the account's identity in every receipt.
+  let renamed: Data = AccountState {
+    owner: VerificationKey(owner_key),
+    seed: other_seed,
+    table: [row(11_500, 100)],
+  }
+  manage(
+    tx(
+      1_000,
+      [row(11_500, 100)],
+      [
+        Output {
+          ..wallet_output(funds(ada, 1_000), [row(11_500, 100)]),
+          datum: datum_with([Pair(own_hash, renamed)]),
+        },
+      ],
+      interval.after(0),
+      [owner_key],
+    ),
+  )
+}
+
+/// Close: the account is spent, nothing continues at the script, and its NFT
+/// is burned.
+fn closing(signers: List<ByteArray>) -> Transaction {
+  Transaction {
+    ..tx(1_000, [row(11_500, 100)], [], interval.after(0), signers),
+    mint: assets.negate(nft()),
+  }
+}
+
+test owner_closes_the_account() {
+  manage(closing([owner_key]))
+}
+
+test spender_cannot_close_the_account() fail {
+  manage(closing([merchant_key]))
+}
+
+test account_cannot_vanish_without_burning_the_nft() fail {
+  manage(Transaction { ..closing([owner_key]), mint: assets.zero })
+}
+
+test manage_cannot_split_the_account() fail {
+  manage(
+    tx(
+      1_000,
+      [row(11_500, 100)],
+      [
+        wallet_output(funds(ada, 500), [row(11_500, 100)]),
+        wallet_output(funds(ada, 500), [row(11_500, 100)]),
+      ],
+      interval.after(0),
+      [owner_key],
+    ),
+  )
+}
+
+// ------------------------------------------------ exact change on a charge
+
+test charge_that_adds_lovelace_rejected() fail {
+  // The account changes by the amount charged and nothing else.
+  check(
+    tx(
+      1_000,
+      [row(0, 0)],
+      [
+        wallet_output(funds(ada + 1, 900), [row(11_500, 100)]),
+        payment(payout(), 100, "pro", 11_500),
+      ],
+      interval.between(10_600, 10_600),
+      [merchant_key],
+    ),
+    0,
+  )
+}
+
+test charge_that_adds_a_junk_token_rejected() fail {
+  // A spender must not be able to bloat the account while it charges.
+  let bloated = assets.merge(
+    funds(ada, 900),
+    assets.from_asset(other_policy, "junk", 1),
+  )
+  check(
+    tx(
+      1_000,
+      [row(0, 0)],
+      [
+        wallet_output(bloated, [row(11_500, 100)]),
+        payment(payout(), 100, "pro", 11_500),
+      ],
+      interval.between(10_600, 10_600),
+      [merchant_key],
+    ),
+    0,
+  )
+}
+
+test charge_that_changes_the_owner_rejected() fail {
+  check(
+    tx(
+      1_000,
+      [row(0, 0)],
+      [
+        Output {
+          ..wallet_output(funds(ada, 900), [row(11_500, 100)]),
+          datum: datum_with(
+            [
+              Pair(
+                own_hash,
+                state_of(VerificationKey(merchant_key), [row(11_500, 100)]),
+              ),
+            ],
+          ),
+        },
+        payment(payout(), 100, "pro", 11_500),
+      ],
+      interval.between(10_600, 10_600),
+      [merchant_key],
+    ),
+    0,
+  )
+}
+
+test charge_that_drops_the_depositor_rejected() fail {
+  check(
+    tx(
+      1_000,
+      [row(0, 0)],
+      [
+        Output {
+          ..wallet_output(funds(ada, 900), [row(11_500, 100)]),
+          datum: InlineDatum(
+            WalletDatum {
+              spenders: [Pair(own_hash, table_data([row(11_500, 100)]))],
+              depositors: [],
+            },
+          ),
+        },
+        payment(payout(), 100, "pro", 11_500),
+      ],
+      interval.between(10_600, 10_600),
+      [merchant_key],
+    ),
+    0,
+  )
+}
+
+test charge_that_closes_the_account_rejected() fail {
+  check(
+    tx(
+      1_000,
+      [row(0, 0)],
+      [payment(payout(), 1_000, "pro", 11_500)],
+      interval.between(10_600, 10_600),
+      [merchant_key],
+    ),
+    0,
+  )
+}
+
+// ------------------------------------------------------- anyone adds funds
+
+fn top_up(after: Assets, table_after: List<Allowance>) -> Bool {
+  validate_top_up(
+    tx(
+      1_000,
+      [row(11_500, 100)],
+      [wallet_output(after, table_after)],
+      interval.after(0),
+      [stranger_key],
+    ),
+    Script(wallet_policy),
+    own_hash,
+  )
+}
+
+test anyone_adds_the_accounts_token() {
+  top_up(funds(ada, 1_500), [row(11_500, 100)])
+}
+
+test anyone_adds_lovelace() {
+  top_up(funds(ada + 2_000_000, 1_000), [row(11_500, 100)])
+}
+
+test top_up_with_a_junk_token_rejected() {
+  // Only lovelace and tokens a row is denominated in: nobody can bloat the
+  // account until no charge fits in a transaction.
+  !top_up(
+    assets.merge(funds(ada, 1_000), assets.from_asset(other_policy, "junk", 5)),
+    [row(11_500, 100)],
+  )
+}
+
+test top_up_that_takes_tokens_rejected() {
+  !top_up(funds(ada, 999), [row(11_500, 100)])
+}
+
+test top_up_that_swaps_tokens_for_lovelace_rejected() {
+  !top_up(funds(ada + 50_000_000, 0), [row(11_500, 100)])
+}
+
+test top_up_that_takes_lovelace_rejected() {
+  !top_up(funds(ada - 1, 1_500), [row(11_500, 100)])
+}
+
+test top_up_that_resets_a_row_rejected() {
+  !top_up(funds(ada, 1_500), [row(0, 0)])
+}
+
+test top_up_that_removes_a_row_rejected() {
+  !top_up(funds(ada, 1_500), [])
+}
+
+test top_up_that_moves_the_account_rejected() {
+  !validate_top_up(
+    tx(
+      1_000,
+      [row(11_500, 100)],
+      [
+        Output {
+          ..wallet_output(funds(ada, 1_500), [row(11_500, 100)]),
+          address: address.with_delegation_key(
+            from_script(wallet_policy),
+            stranger_key,
+          ),
+        },
+      ],
+      interval.after(0),
+      [stranger_key],
+    ),
+    Script(wallet_policy),
+    own_hash,
+  )
+}
+
+test top_up_of_an_account_without_rows_takes_only_lovelace() {
+  let empty = fn(after: Assets) {
+    validate_top_up(
+      tx(1_000, [], [wallet_output(after, [])], interval.after(0), []),
+      Script(wallet_policy),
+      own_hash,
+    )
+  }
+  empty(funds(ada + 1_000_000, 1_000)) && !empty(funds(ada, 1_001))
 }
