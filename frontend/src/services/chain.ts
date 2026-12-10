@@ -13,6 +13,7 @@ import type { Deployment, MerchantProfile, MerchantRef, Plan as SdkPlan, Subscri
 import { network } from '@/config'
 import { createChain, koiosPost, type Chain } from '@/chain/provider'
 import { useWallet } from '@/wallet/useWallet'
+import { availableNow } from '@/lib/period'
 import type { AllowanceService, CancelResult, Charge, Merchant, NewPlan, Plan, Subscription, Token } from './types'
 
 const sdk = () => import('allowance-off-chain')
@@ -23,7 +24,7 @@ const RULE_DEPOSITS = 3n * 2_000_000n
 /** The wallet UTxO's ADA (WALLET_LOVELACE in the SDK). */
 const WALLET_LOVELACE = 3_000_000n
 const REFRESH_MS = 30_000
-const CHARGES_KEY = `allowance:charges:${network.name}:v1`
+const CHARGES_KEY = `allowance:charges:${network.name}:v2`
 
 const idOf = (ref: SubscriptionRef) => `${ref.seed.txHash}#${ref.seed.outputIndex}`
 
@@ -147,21 +148,26 @@ export function createChainService(dep: Deployment): AllowanceService {
 
     const unknown = txs.filter((t) => chargeCache[t.hash] === undefined)
     if (unknown.length) {
-      // How much of the plan's token each one paid to the merchant.
+      // How much of the plan's token each one took from the wallet and paid to
+      // the merchant. (The merchant's own tokens may also flow to its change
+      // output, so what reaches the merchant alone overstates a charge.)
       const paid = new Map<string, bigint>()
       if (chain.kind === 'koios') {
-        type Out = { payment_addr?: { bech32?: string }; asset_list?: { policy_id: string; asset_name: string; quantity: string }[] }
-        const infos = await koiosPost<{ tx_hash: string; outputs: Out[] }[]>('tx_info', {
+        type Io = { payment_addr?: { bech32?: string }; asset_list?: { policy_id: string; asset_name: string; quantity: string }[] }
+        const infos = await koiosPost<{ tx_hash: string; inputs: Io[]; outputs: Io[] }[]>('tx_info', {
           _tx_hashes: unknown.map((t) => t.hash),
-          _inputs: false, _metadata: false, _assets: true, _withdrawals: false, _certs: false, _scripts: false, _bytecode: false,
+          _inputs: true, _metadata: false, _assets: true, _withdrawals: false, _certs: false, _scripts: false, _bytecode: false,
         })
+        const sum = (list: Io[], address: string) =>
+          list
+            .filter((x) => x.payment_addr?.bech32 === address)
+            .flatMap((x) => x.asset_list ?? [])
+            .filter((a) => a.policy_id + a.asset_name === token.unit)
+            .reduce((s, a) => s + BigInt(a.quantity), 0n)
         for (const info of infos) {
-          let sum = 0n
-          for (const o of info.outputs) {
-            if (o.payment_addr?.bech32 !== payoutAddress) continue
-            for (const a of o.asset_list ?? []) if (a.policy_id + a.asset_name === token.unit) sum += BigInt(a.quantity)
-          }
-          paid.set(info.tx_hash, sum)
+          const fromWallet = sum(info.inputs, walletAddress) - sum(info.outputs, walletAddress)
+          const toMerchant = sum(info.outputs, payoutAddress) - sum(info.inputs, payoutAddress)
+          paid.set(info.tx_hash, fromWallet > 0n && toMerchant > 0n ? (fromWallet < toMerchant ? fromWallet : toMerchant) : 0n)
         }
       } else {
         for (const t of unknown) {
@@ -355,7 +361,9 @@ export function createChainService(dep: Deployment): AllowanceService {
 
     async charge(id, amount) {
       const { ref: r, sub } = need(id)
-      if (amount > (plans.find((p) => p.id === sub.planId)?.price ?? 0n)) {
+      const price = plans.find((p) => p.id === sub.planId)?.price ?? 0n
+      const left = availableNow({ anchor: sub.anchor, interval: sdkPlan(sub.planId).interval, maxSpend: price }, sub.state, Date.now())
+      if (amount > left) {
         // Build it anyway so the on-chain rule is the one that says no. Nothing
         // is signed, so it works without a wallet too (paid "as" the merchant).
         const { lib, chain } = await load()
@@ -370,7 +378,8 @@ export function createChainService(dep: Deployment): AllowanceService {
       }
       const { lib, chain, ctx } = await context()
       const plan = sdkPlan(sub.planId)
-      const result = await lib.charge(ctx, plan, r)
+      // A full period's price, or part of it (metered use, like an agent's API calls).
+      const result = amount < price ? await lib.chargeUsage(ctx, plan, r, amount) : await lib.charge(ctx, plan, r)
       const txHash = await signAndSubmit(result.built)
       const c: Charge = { at: Date.now(), amount: result.amount, txHash }
       sub.balance -= result.amount

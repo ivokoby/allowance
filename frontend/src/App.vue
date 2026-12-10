@@ -10,6 +10,7 @@ const route = useRoute()
 const nav = [
   { to: '/subscriptions', label: 'My subscriptions', color: 'var(--c-sub)' },
   { to: '/merchant', label: 'Merchant', color: 'var(--c-merchant)' },
+  { to: '/agent', label: 'AI agents', color: 'var(--c-queue)' },
   { to: '/transparency', label: 'Transparency', color: 'var(--c-rule)' },
 ]
 const isOn = (to: string) => route.path.startsWith(to)
