@@ -7,3 +7,4 @@ export * from "./codec.js";
 export * from "./chain.js";
 export * from "./subscriptions.js";
 export * from "./transactions.js";
+export * from "./directory.js";

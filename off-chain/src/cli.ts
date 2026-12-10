@@ -21,9 +21,14 @@ import {
   chargeStatus,
   deriveMerchant,
   deriveSubscription,
+  directoryAddress,
+  type MerchantProfile,
+  profileUnit,
+  publishProfile,
   hasBundledBlueprint,
   launchMerchant,
   listNotices,
+  type MerchantRef,
   mintTestTokens,
   type Plan,
   type SubscriptionRef,
@@ -205,6 +210,43 @@ async function tokenMint(args: string[]) {
   await send(await mintTestTokens(ctx, amount, to), ctx.provider);
 }
 
+/** The directory profile of a merchant and its deployment plans. */
+function profileOf(name: string, merchant: MerchantRef, plans: DeploymentPlan[], publishedAt: number): MerchantProfile {
+  return {
+    name,
+    merchant: { keyHash: merchant.keyHash, address: merchant.address, settingsSeed: merchant.settingsSeed },
+    token: testToken(),
+    plans: plans.map((p) => ({
+      id: p.id,
+      title: p.title,
+      description: p.description ?? "",
+      price: BigInt(p.price),
+      interval: p.interval,
+      suggestedPeriods: p.suggestedPeriods ?? 1,
+    })),
+    publishedAt,
+  };
+}
+
+/** Publish the deployment merchant's plans in the on-chain directory. */
+async function publish() {
+  const env = requireEnv();
+  const ctx = await contextFromEnv(env);
+  const deployment = loadDeployment(env.deploymentName);
+  if (!deployment) fail("No deployment yet: run `deploy` or `merchant-init` first.");
+  const profile = profileOf(
+    deployment.merchant.name,
+    deployment.merchant,
+    deployment.plans,
+    await chainTime(ctx.provider),
+  );
+  console.log(`Publishing "${profile.name}" with ${profile.plans.length} plan(s) at ${directoryAddress(ctx.networkId)} …`);
+  const txHash = await send(await publishProfile(ctx, profile), ctx.provider, directoryAddress(ctx.networkId));
+  (deployment.transactions ??= {}).publishProfile = txHash;
+  deployment.scripts = { ...deployment.scripts, directoryAddress: directoryAddress(ctx.networkId), profilePolicy: profileUnit(profile.merchant.keyHash).slice(0, 56) };
+  console.log(`Saved ${saveDeployment(env.deploymentName, deployment)}`);
+}
+
 async function merchantInit(args: string[]) {
   const env = requireEnv();
   const ctx = await contextFromEnv(env);
@@ -223,8 +265,9 @@ async function ensureMerchant(
     return existing;
   }
   await topupOnDevnet(ctx.provider, await ctx.wallet.getChangeAddress(), "1000");
-  console.log(`Launching the merchant's Settings (only this wallet's key may charge) …`);
-  const { built, merchant } = await launchMerchant(ctx);
+  console.log(`Launching the merchant's Settings (only this wallet's key may charge) and publishing its plans …`);
+  const { merchant: _, ...draft } = profileOf(name, { keyHash: "", address: "", settingsSeed: { txHash: "", outputIndex: 0 } }, DEMO_PLANS, await chainTime(ctx.provider));
+  const { built, merchant } = await launchMerchant(ctx, { profile: draft });
   const txHash = await send(built, ctx.provider, merchant.address);
   const derived = deriveMerchant(merchant, ctx.networkId);
   const token = testToken();
@@ -243,8 +286,9 @@ async function ensureMerchant(
       tusdPolicy: token.policyId,
       settingsPolicy: derived.settingsPolicy,
       tokenPeriodLimitUnparameterised: blueprintHash(),
+      directoryAddress: directoryAddress(ctx.networkId),
     },
-    transactions: { merchantSettingsLaunch: txHash },
+    transactions: { merchantSettingsLaunch: txHash, publishProfile: txHash },
   };
   console.log(`Saved ${saveDeployment(env.deploymentName, deployment)}`);
   return deployment;
@@ -422,6 +466,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   status,
   "token-mint": tokenMint,
   "merchant-init": merchantInit,
+  publish,
   subscribe: subscribeCmd,
   charge: chargeCmd,
   topup: topupCmd,

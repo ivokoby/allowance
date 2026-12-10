@@ -32,6 +32,7 @@ import {
 } from "@contracts-library/meshjs";
 
 import { chainTime, paymentKeyHash, quantityOf, withInlineDatumOnly } from "./chain.js";
+import { checkProfile, type MerchantProfile, publishProfileParts } from "./directory.js";
 import { noticeToData, walletDatumDataFor, walletDatumFor } from "./codec.js";
 import { AllowanceError, wrapBuildError } from "./errors.js";
 import { chargeWindow, nextState } from "./period.js";
@@ -123,7 +124,10 @@ export async function mintTestTokens(ctx: TxContext, amount: bigint, to?: string
  * key the only member (threshold 1), so only it can charge. Returns the
  * merchant reference to publish with the merchant's plans.
  */
-export async function launchMerchant(ctx: TxContext): Promise<{ built: BuiltTx; merchant: MerchantRef }> {
+export async function launchMerchant(
+  ctx: TxContext,
+  options: { profile?: Omit<MerchantProfile, "merchant"> } = {},
+): Promise<{ built: BuiltTx; merchant: MerchantRef; profile?: MerchantProfile }> {
   const { utxos, changeAddress } = await ctx.builder.readPayer(ctx.payer);
   const keyHash = paymentKeyHash(changeAddress);
   const seed = utxos.find(plainFunds);
@@ -145,7 +149,24 @@ export async function launchMerchant(ctx: TxContext): Promise<{ built: BuiltTx; 
     applyAuth: { kind: "key", hash: keyHash },
     networkId: networkIdOf(ctx) === 1 ? 1 : 0,
   });
-  return { built: await build(ctx, "launch the merchant settings", parts), merchant };
+  // Optionally publish the merchant's plans in the same transaction.
+  const profile = options.profile ? { ...options.profile, merchant } : undefined;
+  if (profile) checkProfile(profile);
+  const all = profile ? [...parts, ...publishProfileParts(profile, networkIdOf(ctx))] : parts;
+  return { built: await build(ctx, "launch the merchant", all), merchant, profile };
+}
+
+/**
+ * Publish (or update) a merchant's plans in the directory. Signed by the
+ * merchant's key; the payer must be the merchant's address.
+ */
+export async function publishProfile(ctx: TxContext, profile: MerchantProfile): Promise<BuiltTx> {
+  checkProfile(profile);
+  const payer = await payerIdentity(ctx);
+  if (payer.keyHash !== profile.merchant.keyHash) {
+    throw new AllowanceError("WRONG_PAYER", "Only the merchant's own wallet can publish its plans");
+  }
+  return build(ctx, "publish the merchant's plans", publishProfileParts(profile, networkIdOf(ctx)));
 }
 
 /** The merchant's Settings UTxO (read as a reference input by every charge). */

@@ -39,6 +39,10 @@ status: _install
 deploy *flags: _install
     npx tsx src/cli.ts deploy {{flags}}
 
+# Publish the merchant's plans in the on-chain directory (the web app lists them)
+publish: _install
+    npx tsx src/cli.ts publish
+
 # Launch only the merchant's Settings (the wallet's key becomes the only one allowed to charge).
 merchant-init name="Northwind Studio": _install
     npx tsx src/cli.ts merchant-init {{name}}

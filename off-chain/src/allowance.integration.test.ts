@@ -16,6 +16,8 @@ import {
   findSettingsUtxo,
   hasBundledBlueprint,
   launchMerchant,
+  profilePlans,
+  readDirectory,
   listNotices,
   loadSubscription,
   mintTestTokens,
@@ -106,10 +108,23 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const merchant = await newWallet();
       const subscriber = await newWallet();
 
-      // ---- T1: the merchant onboards (Settings with its key as the only member).
-      const onboard = await launchMerchant(merchant.ctx);
+      // ---- T1: the merchant onboards (Settings with its key as the only member)
+      // and publishes its plan in the directory, in one transaction.
+      const onboard = await launchMerchant(merchant.ctx, {
+        profile: {
+          name: "E2E Shop",
+          token: testToken(),
+          plans: [{ id: "e2e", title: "E2E plan", description: "", price: 10n * TUSD, interval: 60_000, suggestedPeriods: 3 }],
+          publishedAt: Date.now(),
+        },
+      });
       await send(onboard.built, merchant.address);
-      const plan: Plan = { id: "e2e", merchant: onboard.merchant, token: testToken(), price: 10n * TUSD, interval: 60_000 };
+      const listed = (await readDirectory(provider, 0, { checkSettings: true })).find(
+        (e) => e.profile.merchant.keyHash === onboard.merchant.keyHash,
+      );
+      expect(listed?.profile.name).toBe("E2E Shop");
+      const plan: Plan = profilePlans(listed!.profile)[0]!;
+      expect(plan).toEqual({ id: "e2e", merchant: onboard.merchant, token: testToken(), price: 10n * TUSD, interval: 60_000 });
       const tokenUnit = unitOf(plan.token);
 
       // ---- T0: the subscriber mints test tokens.
