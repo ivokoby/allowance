@@ -174,6 +174,34 @@ datum lists exactly those hashes, in that order, with the library rules'
 whose subscriber changed its rules (`UpdatePermissions`) no longer matches and
 is no longer charged.
 
+### Finding merchants: the directory
+
+A merchant publishes its plans so that any app can list it and let people
+subscribe, without a configuration file or a server. A **profile** is a UTxO
+at the directory address with the inline datum
+
+`Profile = Constr 0 [version (1), name, key_hash, payout_address, settings_seed_tx,
+settings_seed_index, token_policy, token_name, [Constr 0 [plan_id, title,
+description, price, interval, suggested_periods]], published_at]`
+
+and one **profile token**, minted under the native policy `sig(key_hash)`.
+
+- The directory address belongs to a native script that can never be
+  satisfied (a signature by a key that is only a hash of a label, in a
+  transaction that expired before slot 0), so nobody can move or delete a
+  profile, and the address holds nothing but Allowance profiles.
+- Only the merchant's key can mint its profile token, so a profile that holds
+  `sig(key_hash)`'s token was published by that key. Readers also require the
+  payout address to belong to the same key, and (in the web app) the
+  merchant's Settings UTxO to exist.
+- A merchant updates its plans by publishing a newer profile; readers take the
+  one with the highest `published_at` per key. Subscriptions are unaffected:
+  each one is bound to the plan it was created with.
+- Opening a shop is one transaction: the Settings launch and the first profile.
+
+The directory is a convenience for discovery. It grants nothing: what a
+merchant may charge is still decided only by each subscriber's wallet rules.
+
 ### Collector
 
 Cardano scripts never run on their own, so the merchant runs a collector
@@ -218,6 +246,7 @@ charge within each subscription's rules and only to the merchant's address.
 | Merchant Settings with an invalid threshold | charges fail (funds stay safe) | documented, not a loss of funds |
 | A subscriber registers cheaper rules, or changes them later | off-chain verification of every hash before serving and before each charge | `allowance.test.ts` |
 | Fake or spam notices | off-chain verification; each notice costs its sender ADA | `allowance.test.ts` |
+| Impersonate a merchant in the directory | profile token minted only by the merchant's key; payout address must be that key's | `directory.test.ts` |
 
 The end-to-end test (`off-chain/src/allowance.integration.test.ts`) runs the
 whole protocol on a local devnet and builds each of these attacks as a real

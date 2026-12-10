@@ -36,8 +36,15 @@ they re-derive the wallet and its scripts from the plan and check them on
 chain. The full specification, with the threat model, is in
 [`spec/allowance.md`](spec/allowance.md).
 
-Six transactions cover the whole life of a subscription: launch the merchant
-(Settings), subscribe, charge, top up, cancel, and mint test tUSD.
+Merchants list themselves in an on-chain **directory**, so any app can find
+them without a server: one transaction launches the merchant's Settings and
+publishes its plans as a UTxO at an address nobody can spend from. The profile
+carries a token that only the merchant's key can mint, so readers know who
+published it; a newer profile replaces an older one.
+
+Seven transactions cover the whole life of a subscription: open a shop
+(Settings + directory), publish new plans, subscribe, charge, top up, cancel,
+and mint test tUSD.
 
 ## Deployed on preprod
 
@@ -52,6 +59,8 @@ which the CLI and the web app read.
 | Merchant payout address | [`addr_test1qqk9faum…l0esp`](https://preprod.cardanoscan.io/address/addr_test1qqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86aatlwwc060h40cydrkelx65xdfh9wj7k2vnzq9y9ertc3uq6l0esp) |
 | Merchant notice address | [`addr_test1vqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86acdszjr6`](https://preprod.cardanoscan.io/address/addr_test1vqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86acdszjr6) |
 | `token_period_limit` script hash (before parameters) | `7670c0ae3b0e386901ed750f9c825803ac53cdbfd2f94ed8f5bdc02c` |
+| Merchant directory (native script address) | [`addr_test1wrmmm5d5rlpddwedgfuxkrhxh5lxcdxy62y0scmelj0hfpqj3a085`](https://preprod.cardanoscan.io/address/addr_test1wrmmm5d5rlpddwedgfuxkrhxh5lxcdxy62y0scmelj0hfpqj3a085) |
+| Northwind's profile token (policy ID) | [`3a191136c28ec3e40bebee825adb7c4af73ba8b4f10ad579f72119f1`](https://preprod.cardanoscan.io/tokenPolicy/3a191136c28ec3e40bebee825adb7c4af73ba8b4f10ad579f72119f1) |
 
 The smart wallet and the rules are **parameterised per subscription** (by the
 wallet, the token, the price, the interval and the start), so every
@@ -74,6 +83,10 @@ Example transactions, made by `just deploy`:
 | Charge it (merchant) | [`e0b56e79…9d02`](https://preprod.cardanoscan.io/transaction/e0b56e790b51d161d3c6eed33de743a5ae47f08bf9460b6103db050e633c9d02) |
 | Subscribe to "pro" with 10 tUSD | [`ceea85af…d6fe`](https://preprod.cardanoscan.io/transaction/ceea85af0e6d1fa79f122265bff5af88f627e868aeab0c35eebe57190ccbd6fe) |
 | Cancel it (subscriber gets everything back) | [`a43b9e06…5795`](https://preprod.cardanoscan.io/transaction/a43b9e06b3b2be45da29d659e56be9dacfac7195a55e9c88b90339b892465795) |
+| Publish Northwind's plans in the directory | [`e195963f…0529`](https://preprod.cardanoscan.io/transaction/e195963f02d711ad2caae7df7358a5cf55d7eecdabe3e5a2f7b293ea282a0529) |
+| Open a second shop, "Atlas API", from a fresh wallet (Settings + directory, one tx) | [`1dd11499…d580`](https://preprod.cardanoscan.io/transaction/1dd11499fb98cf36b0fd6e486d13120881cacb738e2eb5ac579d0d51ba5ed580) |
+| Subscribe to Atlas' 5-minute plan, found through the directory | [`20595d2c…498f`](https://preprod.cardanoscan.io/transaction/20595d2c87e8519c5e004d21002c93d51c9fe20c54f53ab89005f70c2e0b498f) |
+| Atlas charges it | [`9479d503…cb36`](https://preprod.cardanoscan.io/transaction/9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36) |
 
 ## Quick start
 
@@ -116,9 +129,12 @@ collateral UTxO set in the wallet.
   choose how many periods to pre-fund, sign.
 - **My subscriptions**: what each merchant may still take this period, the
   charge history read from the chain, top up, cancel.
-- **Merchant**: every subscriber, what is due, charge (with the merchant's
-  wallet) and "Try 2×", which builds a charge of twice the price and shows the
-  on-chain rule refusing it during script evaluation, before anything is signed.
+- **Merchant**: every shop in the directory, its subscribers, what is due,
+  charge (with the merchant's wallet) and "Try 2×", which builds a charge of
+  twice the price and shows the on-chain rule refusing it during script
+  evaluation, before anything is signed.
+- **Open your shop**: any wallet becomes a merchant with its own plans in one
+  signed transaction, and shows up for everyone.
 - **Transparency**: the scripts behind it.
 
 Every action is a real preprod transaction built in the browser with the
@@ -134,6 +150,7 @@ Cloudflare Pages, a small function does the same
 just status                         # plans and subscriptions, read from the chain
 just deploy                         # launch the merchant, plans and a demo subscription
 just collector                      # charge every subscription when it is due, forever
+just -f off-chain/Justfile publish  # publish the deployment's plans in the directory
 just -f off-chain/Justfile charge all
 just -f off-chain/Justfile --list   # subscribe, topup, cancel, token-mint, …
 ```

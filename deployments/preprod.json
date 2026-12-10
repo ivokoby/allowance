@@ -21,7 +21,7 @@
   "plans": [
     {
       "id": "live",
-      "title": "Live demo · every 5 minutes",
+      "title": "Live demo \u00b7 every 5 minutes",
       "description": "A short period so a whole billing cycle fits in a demo.",
       "price": "1000000",
       "interval": 300000,
@@ -50,7 +50,9 @@
     "tokenPeriodLimitUnparameterised": "7670c0ae3b0e386901ed750f9c825803ac53cdbfd2f94ed8f5bdc02c",
     "demoLiveWallet": "addr_test1wzc439qcgxfxvdnl5mrprmtnjpv63w8w48gf7kdccynt3mqv3yf8r",
     "demoLiveWalletPolicy": "b1589418419266367fa6c611ed739059a8b8eea9d09f59b8c126b8ec",
-    "demoLiveTokenPeriodLimit": "4d1d543a571e4aeb56e3c91891bcc94479179c2dc6ab98b1ce37d461"
+    "demoLiveTokenPeriodLimit": "4d1d543a571e4aeb56e3c91891bcc94479179c2dc6ab98b1ce37d461",
+    "directoryAddress": "addr_test1wrmmm5d5rlpddwedgfuxkrhxh5lxcdxy62y0scmelj0hfpqj3a085",
+    "profilePolicy": "3a191136c28ec3e40bebee825adb7c4af73ba8b4f10ad579f72119f1"
   },
   "transactions": {
     "merchantSettingsLaunch": "45a44070e2a78bd4adbdc529aa7bb29c22b1bb05df9d0cc761e4d5fdee18a344",
@@ -59,7 +61,11 @@
     "subscribeLive": "c63d8698efd5b52fe762b9e59c3931b926bfb829f79cf9feea4d669936f28836",
     "chargeLive": "e0b56e790b51d161d3c6eed33de743a5ae47f08bf9460b6103db050e633c9d02",
     "subscribePro": "ceea85af0e6d1fa79f122265bff5af88f627e868aeab0c35eebe57190ccbd6fe",
-    "cancelPro": "a43b9e06b3b2be45da29d659e56be9dacfac7195a55e9c88b90339b892465795"
+    "cancelPro": "a43b9e06b3b2be45da29d659e56be9dacfac7195a55e9c88b90339b892465795",
+    "publishProfile": "e195963f02d711ad2caae7df7358a5cf55d7eecdabe3e5a2f7b293ea282a0529",
+    "openAtlasShop": "1dd11499fb98cf36b0fd6e486d13120881cacb738e2eb5ac579d0d51ba5ed580",
+    "subscribeAtlasLive": "20595d2c87e8519c5e004d21002c93d51c9fe20c54f53ab89005f70c2e0b498f",
+    "chargeAtlasLive": "9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36"
   },
   "subscriptions": {
     "live": {
