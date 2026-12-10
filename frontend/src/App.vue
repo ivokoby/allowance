@@ -53,8 +53,15 @@ const home = computed(() => route.name === 'home')
 </template>
 
 <style scoped>
-.nav { position: sticky; top: 0; z-index: 30; height: var(--nav-h); background: rgba(5, 5, 5, .86); backdrop-filter: saturate(1.2); border-bottom: 1px solid var(--line); }
-.nav--home { background: rgba(5, 5, 5, .6); }
+.nav { position: sticky; top: 0; z-index: 30; height: var(--nav-h); }
+/* Blurred backdrop that fades out below the bar instead of ending in a hard line */
+.nav::before {
+  content: ''; position: absolute; inset: 0 0 -28px 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(5, 5, 5, .82) 0%, rgba(5, 5, 5, .55) 60%, rgba(5, 5, 5, 0) 100%);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+}
 .nav__in { height: 100%; display: flex; align-items: center; gap: 28px; }
 .nav__links { display: flex; gap: 4px; }
 .nav__link { position: relative; height: 30px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 4px; color: var(--g1); transition: color 120ms, background-color 120ms; }
