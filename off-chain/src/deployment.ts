@@ -31,7 +31,6 @@ export interface Deployment {
     /** Derived values, stored for people reading the file (and the README). */
     settingsPolicy?: string;
     settingsAddress?: string;
-    noticeAddress?: string;
     /** The keys allowed to charge when the file was written (the chain is the source of truth). */
     chargeKeys?: string[];
   };

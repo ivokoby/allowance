@@ -23,7 +23,7 @@ import {
   awaitAccount,
   awaitChainTime,
   awaitTx,
-  blueprintHashes,
+  balanceOf,
   buildTx,
   chainTime,
   charge,
@@ -41,8 +41,10 @@ import {
   merchantSubscriptions,
   mintTestTokens,
   paymentKeyHash,
+  planAllowance,
   planSubscriptions,
   profileUnit,
+  protocolOf,
   proposeChargeKeys,
   publishProfile,
   quantityOf,
@@ -57,6 +59,7 @@ import {
   withdraw,
 } from "./allowance/index.js";
 import { runCollector, servedPlans } from "./collector.js";
+import { ensureProtocol } from "./setup.js";
 import { type Deployment, type DeploymentPlan, planOf, plansOf } from "./deployment.js";
 import {
   type AllowanceEnv,
@@ -146,6 +149,7 @@ export function formatAmount(units: bigint, decimals = TEST_TOKEN_DECIMALS, symb
 const ada = (lovelace: bigint) => formatAmount(lovelace, 6, "ADA");
 const ms = (n: number) => (n % DAY === 0 ? `${n / DAY} day(s)` : n % MIN === 0 ? `${n / MIN} min` : `${n} ms`);
 const short = (hash: string) => `${hash.slice(0, 10)}…`;
+const tusdIn = (view: AccountView) => balanceOf(view, testToken());
 
 async function send(built: BuiltTx, ctx: Ctx, address?: string, signers?: MeshWallet[]): Promise<string> {
   await (signers ? built.sign({ signers }) : built.sign());
@@ -236,10 +240,16 @@ async function status() {
   const deployment = loadDeployment(env.deploymentName);
   const accounts = await findAccounts(ctx.provider, paymentKeyHash(address), ctx.networkId);
   for (const account of accounts) {
-    console.log(`\nAccount ${account.scripts.accountAddress}`);
-    console.log(`  balance ${formatAmount(account.balance)} · ${account.allowances.length} allowance(s)`);
+    console.log(`\nAccount ${accountKey(account.ref)}`);
+    console.log(`  balance ${formatAmount(tusdIn(account))} · ${ada(account.lovelace)} · ${account.allowances.length} allowance(s)`);
     account.allowances.forEach((_, i) => console.log(`  ${i}  ${describeRow(account, i, now, deployment)}`));
   }
+
+  const protocol = protocolOf(ctx.networkId);
+  console.log(`\nProtocol`);
+  console.log(`  account address  ${protocol.accountAddress}`);
+  console.log(`  account policy   ${protocol.accountHash}`);
+  console.log(`  allowances rule  ${protocol.rulesHash}`);
 
   if (!deployment) {
     console.log(`\nNo deployment yet (${deploymentPath(env.deploymentName)}). Run \`deploy\` or \`merchant-init\`.`);
@@ -253,18 +263,17 @@ async function status() {
   console.log(`  settings policy  ${derived.settingsPolicy}`);
   console.log(`  charging keys    ${keys.members.join(", ")}`);
   if (keys.pending) console.log(`  proposed keys    ${keys.pending.members.join(", ")} (from ${new Date(keys.pending.applyAt).toISOString()})`);
-  console.log(`  notice address   ${derived.noticeAddress}`);
   const unswept = await listReceipts(ctx.provider, deployment.merchant.address);
   if (unswept.length > 0) console.log(`  payments to gather: ${unswept.length} (\`sweep\`, from the payout wallet)`);
   console.log(`\nPlans:`);
   for (const p of deployment.plans) console.log(`  ${p.id.padEnd(8)} ${formatAmount(BigInt(p.price))} every ${ms(p.interval)}  ${p.title}`);
 
   const found = await merchantSubscriptions(ctx.provider, plansOf(deployment), ctx.networkId);
-  console.log(`\nSubscriptions (${found.subscriptions.length} in ${found.accounts.length} account(s), ${found.closed.length} closed):`);
+  console.log(`\nSubscriptions (${found.subscriptions.length} in ${found.accounts.length} account(s)):`);
   for (const s of found.subscriptions) {
-    const state = chargeStatus(s.row, s.account.balance, now);
+    const state = chargeStatus(s.row, tusdIn(s.account), now);
     const when = state.due ? "due now" : `${state.reason.toLowerCase().replace(/_/g, " ")}, next ${new Date(state.nextAt).toISOString()}`;
-    console.log(`  ${short(accountKey(s.account.ref))}  ${s.plan.id.padEnd(6)} balance ${formatAmount(s.account.balance).padEnd(12)} ${when}`);
+    console.log(`  ${short(accountKey(s.account.ref))}  ${s.plan.id.padEnd(6)} balance ${formatAmount(tusdIn(s.account)).padEnd(12)} ${when}`);
   }
 }
 
@@ -314,16 +323,59 @@ async function merchantInit(args: string[]) {
 
 function scriptsOf(deployment: Deployment, networkId: number): Record<string, string> {
   const derived = deriveMerchant(deployment.merchant, networkId);
-  const hashes = blueprintHashes();
+  const protocol = protocolOf(networkId);
+  const kept = Object.fromEntries(
+    Object.entries(deployment.scripts ?? {}).filter(([key]) => key === "accountReference" || key === "allowancesReference"),
+  );
   return {
-    ...deployment.scripts,
+    // The protocol: one account script and one rule for everyone.
+    accountAddress: protocol.accountAddress,
+    accountPolicy: protocol.accountHash,
+    allowancesRule: protocol.rulesHash,
+    referenceAddress: protocol.referenceAddress,
+    ...kept,
     tusdPolicy: testToken().policyId,
+    // This merchant.
     settingsPolicy: derived.settingsPolicy,
-    accountUnparameterised: hashes.account,
-    allowancesUnparameterised: hashes.allowances,
     directoryAddress: directoryAddress(networkId),
     profilePolicy: profileUnit(deployment.merchant.keyHash).slice(0, 56),
   };
+}
+
+/**
+ * Once per network: store the two shared scripts on chain and register the
+ * rule. What it did is recorded in the deployment file.
+ */
+async function ensureProtocolFor(env: AllowanceEnv, ctx: Ctx, deployment: Deployment): Promise<void> {
+  const tx = (deployment.transactions ??= {});
+  const setup = await ensureProtocol(ctx, {
+    log: (line) => console.log(`  ${line}`),
+    registered: tx.registerAllowancesRule !== undefined,
+  });
+  const names: Record<string, string> = {
+    "reference script (account)": "accountReferenceScript",
+    "reference script (rules)": "allowancesReferenceScript",
+    "register the rule": "registerAllowancesRule",
+  };
+  for (const [step, hash] of Object.entries(setup.transactions)) tx[names[step] ?? step] = hash;
+  // Registered by someone else before: nothing of ours to record, but remember it is done.
+  tx.registerAllowancesRule ??= "already registered";
+  const outRef = (u?: { input: { txHash: string; outputIndex: number } }) => (u ? `${u.input.txHash}#${u.input.outputIndex}` : "");
+  deployment.scripts = {
+    ...scriptsOf(deployment, ctx.networkId),
+    accountReference: outRef(setup.references.account),
+    allowancesReference: outRef(setup.references.rules),
+  };
+  saveDeployment(env.deploymentName, deployment);
+}
+
+async function protocolInit() {
+  const env = requireEnv();
+  const ctx = await contextFromEnv(env);
+  const deployment = requireDeployment(env);
+  console.log("Setting up the protocol (reference scripts and the rule's registration) …");
+  await ensureProtocolFor(env, ctx, deployment);
+  console.log(`Saved ${deploymentPath(env.deploymentName)}`);
 }
 
 /** Launch the merchant (if the deployment has none) and save the deployment. */
@@ -347,7 +399,6 @@ async function ensureMerchant(env: AllowanceEnv, ctx: Ctx, name: string): Promis
       ...merchant,
       settingsPolicy: derived.settingsPolicy,
       settingsAddress: derived.settingsAddress,
-      noticeAddress: derived.noticeAddress,
       chargeKeys: [merchant.keyHash],
     },
     plans: DEMO_PLANS,
@@ -399,14 +450,10 @@ async function subscribeCmd(args: string[]) {
   const plan = planOf(deployment, args[0] ?? fail("Usage: subscribe <plan> [deposit]"));
   const amount = args[1] ? parseAmount(args[1]) : undefined;
   const result = await subscribe(ctx, plan, { deposit: amount, ...grantTtl(env) });
-  console.log(result.opened ? `Opening an account with ${formatAmount(amount ?? 0n)} and subscribing to "${plan.id}" …` : `Adding "${plan.id}" to the account …`);
-  await send(result.built, ctx, result.scripts.accountAddress);
-  console.log(`  account ${result.scripts.accountAddress}`);
-  if (!result.opened && amount) {
-    await awaitAccount(ctx.provider, result.ref, ctx.networkId, { until: (v) => v.allowances.length > 0 });
-    console.log(`Adding ${formatAmount(amount)} …`);
-    await send(await deposit(ctx, result.ref, amount), ctx, result.scripts.accountAddress);
-  }
+  const funds = amount ? ` and adding ${formatAmount(amount)}` : "";
+  console.log(result.opened ? `Opening an account, subscribing to "${plan.id}"${funds} …` : `Adding "${plan.id}" to the account${funds} (one signature) …`);
+  await send(result.built, ctx, protocolOf(ctx.networkId).accountAddress);
+  console.log(`  account ${accountKey(result.ref)}`);
 }
 
 async function unsubscribeCmd(args: string[]) {
@@ -416,7 +463,7 @@ async function unsubscribeCmd(args: string[]) {
   const plan = planOf(deployment, args[0] ?? fail("Usage: unsubscribe <plan>"));
   const account = await myAccount(ctx);
   console.log(`Cancelling "${plan.id}" …`);
-  await send(await unsubscribe(ctx, plan, account.ref), ctx, account.scripts.accountAddress);
+  await send(await unsubscribe(ctx, plan, account.ref), ctx, protocolOf(ctx.networkId).accountAddress);
 }
 
 async function topupCmd(args: string[]) {
@@ -425,7 +472,7 @@ async function topupCmd(args: string[]) {
   const account = await myAccount(ctx);
   const amount = parseAmount(args[0]);
   console.log(`Adding ${formatAmount(amount)} to the account …`);
-  await send(await deposit(ctx, account.ref, amount), ctx, account.scripts.accountAddress);
+  await send(await deposit(ctx, account.ref, testToken(), amount), ctx, protocolOf(ctx.networkId).accountAddress);
 }
 
 async function withdrawCmd(args: string[]) {
@@ -434,7 +481,7 @@ async function withdrawCmd(args: string[]) {
   const account = await myAccount(ctx);
   const amount = parseAmount(args[0]);
   console.log(`Withdrawing ${formatAmount(amount)} …`);
-  await send(await withdraw(ctx, account.ref, amount), ctx, account.scripts.accountAddress);
+  await send(await withdraw(ctx, account.ref, testToken(), amount), ctx, protocolOf(ctx.networkId).accountAddress);
 }
 
 async function closeCmd() {
@@ -442,7 +489,7 @@ async function closeCmd() {
   const ctx = await contextFromEnv(env);
   const account = await myAccount(ctx);
   const result = await closeAccount(ctx, account.ref);
-  console.log(`Closing the account: ${formatAmount(result.tokens)} and ${ada(result.lovelace)} (+ rule deposits) return to the owner …`);
+  console.log(`Closing the account: ${formatAmount(tusdIn(account))} and ${ada(result.lovelace)} return to the owner …`);
   await send(result.built, ctx);
 }
 
@@ -501,7 +548,8 @@ async function sweepCmd() {
 }
 
 /**
- * Reproducible setup of a network. The merchant and its plans; a collector
+ * Reproducible setup of a network. The protocol itself (its two scripts stored
+ * on chain, its rule registered); the merchant and its plans; a collector
  * with its own charging key (the merchant's Settings is updated to list it);
  * and a demo subscriber (a throwaway wallet, funded by the merchant) with ONE
  * account that subscribes to two plans, is charged, and cancels one of them.
@@ -517,7 +565,8 @@ async function deploy(args: string[]) {
   const tx = (deployment.transactions ??= {});
   const accounts = (deployment.accounts ??= {});
   const save = () => saveDeployment(env.deploymentName, deployment);
-  deployment.scripts = scriptsOf(deployment, ctx.networkId);
+  const accountAddress = protocolOf(ctx.networkId).accountAddress;
+  await ensureProtocolFor(env, ctx, deployment);
 
   // The collector's own key: it can charge, and nothing else.
   const collector = await collectorWallet(env, ctx);
@@ -563,31 +612,22 @@ async function deploy(args: string[]) {
   if (!accounts.demo) {
     console.log(`Subscribing to "live": opens the account with 60 tUSD …`);
     const opened = await subscribe(subscriber.ctx, live, { deposit: 60_000_000n, ...grantTtl(env) });
-    tx.openAccount = await send(opened.built, ctx, opened.scripts.accountAddress);
+    tx.openAccount = await send(opened.built, ctx, accountAddress);
     accounts.demo = opened.ref;
     save();
   }
   const ref = accounts.demo;
   let view = await awaitAccount(ctx.provider, ref, ctx.networkId);
-  deployment.scripts = {
-    ...deployment.scripts,
-    demoAccount: view.scripts.accountAddress,
-    demoAccountPolicy: view.scripts.accountHash,
-    demoAccountAllowances: view.scripts.rulesHash,
-    demoAccountDeposit: view.scripts.depositHash,
-  };
-
   // The same account takes two more subscriptions with one signature.
   if (!tx.addSubscription) {
     console.log(`Adding "pro" and "${team.id}" to the same account (one signature) …`);
-    const { planAllowance } = await import("./allowance/index.js");
     const added = await addAllowances(
       subscriber.ctx,
       ref,
       [planAllowance(pro, ctx.networkId), ...(team === pro ? [] : [planAllowance(team, ctx.networkId)])],
-      { notify: [pro.merchant.keyHash], ...grantTtl(env) },
+      grantTtl(env),
     );
-    tx.addSubscription = await send(added.built, ctx, view.scripts.accountAddress);
+    tx.addSubscription = await send(added.built, ctx, accountAddress);
     save();
     view = await awaitAccount(ctx.provider, ref, ctx.networkId, { until: (v) => v.allowances.length >= 2 });
   }
@@ -596,17 +636,17 @@ async function deploy(args: string[]) {
   for (const [plan, name] of [[live, "chargeLive"], [pro, "chargePro"]] as const) {
     if (tx[name]) continue;
     console.log(`Charging "${plan.id}" (collector) …`);
-    const before = view.balance;
+    const before = tusdIn(view);
     const charged = await charge(collector.ctx, plan, ref);
-    tx[name] = await send(charged.built, ctx, view.scripts.accountAddress);
+    tx[name] = await send(charged.built, ctx, accountAddress);
     save();
-    view = await awaitAccount(ctx.provider, ref, ctx.networkId, { until: (v) => v.balance < before });
+    view = await awaitAccount(ctx.provider, ref, ctx.networkId, { until: (v) => tusdIn(v) < before });
   }
 
   // The subscriber cancels one subscription; the others go on.
   if (team !== pro && planSubscriptions(view, team, ctx.networkId).length > 0) {
     console.log(`Cancelling "${team.id}" (subscriber) …`);
-    tx.unsubscribe = await send(await unsubscribe(subscriber.ctx, team, ref), ctx, view.scripts.accountAddress);
+    tx.unsubscribe = await send(await unsubscribe(subscriber.ctx, team, ref), ctx, accountAddress);
   } else tx.unsubscribe ??= tx.addSubscription!;
   console.log(`Saved ${save()}`);
 }
@@ -637,6 +677,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   status,
   "token-mint": tokenMint,
   "merchant-init": merchantInit,
+  "protocol-init": protocolInit,
   publish,
   "rotate-key": rotateKey,
   "agent-demo": agentDemoCmd,

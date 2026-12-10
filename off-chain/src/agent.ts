@@ -20,6 +20,7 @@ import {
   AllowanceError,
   availableNow,
   awaitAccount,
+  balanceOf,
   chainTime,
   chargeUsage,
   deposit,
@@ -28,6 +29,7 @@ import {
   mintTestTokens,
   openAccount,
   paymentKeyHash,
+  protocolOf,
   removeAllowances,
   testToken,
   tryCharge,
@@ -78,6 +80,8 @@ export async function agentDemo(parties: AgentParties, io: AgentDemoIo, args: st
   const { deployment } = io;
   const fetcher = provider.provider;
   const networkId = provider.networkId;
+  const accountAddress = protocolOf(networkId).accountAddress;
+  const tusd = (view: { balances: Record<string, bigint> }) => balanceOf(view, testToken());
   const tx = (deployment.transactions ??= {});
   const providerAddress = await provider.wallet.getChangeAddress();
   const { changeAddress: ownerAddress, utxos } = await owner.builder.readPayer(owner.payer);
@@ -105,7 +109,7 @@ export async function agentDemo(parties: AgentParties, io: AgentDemoIo, args: st
   if (!ref) {
     console.log(`Owner opens an account with 60 tUSD and gives the agent its budget (one transaction) …`);
     const opened = await openAccount(owner, { token: testToken(), deposit: 60n * TUSD, allowances: [row], ...io.ttl });
-    tx.agentGrant = await io.send(opened.built, opened.scripts.accountAddress);
+    tx.agentGrant = await io.send(opened.built, accountAddress);
     ref = opened.ref;
     (deployment.accounts ??= {}).demo ??= ref;
     io.save();
@@ -114,21 +118,21 @@ export async function agentDemo(parties: AgentParties, io: AgentDemoIo, args: st
     const existing = view.allowances.findIndex((r) => r.label === AGENT_LABEL);
     if (existing >= 0 && args.includes("--fresh")) {
       console.log("Owner revokes the previous budget …");
-      tx.agentRevoke = await io.send((await removeAllowances(owner, ref, [existing])).built, view.scripts.accountAddress);
+      tx.agentRevoke = await io.send((await removeAllowances(owner, ref, [existing])).built, accountAddress);
       view = await awaitAccount(fetcher, ref, networkId, { until: (v) => v.allowances.every((r) => r.label !== AGENT_LABEL) });
     }
     if (view.allowances.every((r) => r.label !== AGENT_LABEL)) {
       console.log(`Owner adds a row to the account it already has: the agent's budget (one signature) …`);
       const added = await addAllowances(owner, ref, [row], io.ttl);
-      tx.agentGrant = await io.send(added.built, view.scripts.accountAddress);
+      tx.agentGrant = await io.send(added.built, accountAddress);
       io.save();
       view = await awaitAccount(fetcher, ref, networkId, { until: (v) => v.allowances.some((r) => r.label === AGENT_LABEL) });
     }
-    if (view.balance < 60n * TUSD) {
+    if (tusd(view) < 60n * TUSD) {
       console.log("Owner adds 60 tUSD to the account …");
-      const before = view.balance;
-      await io.send(await deposit(owner, ref, 60n * TUSD), view.scripts.accountAddress);
-      await awaitAccount(fetcher, ref, networkId, { until: (v) => v.balance > before });
+      const before = tusd(view);
+      await io.send(await deposit(owner, ref, testToken(), 60n * TUSD), accountAddress);
+      await awaitAccount(fetcher, ref, networkId, { until: (v) => tusd(v) > before });
     }
   }
 
@@ -142,7 +146,7 @@ export async function agentDemo(parties: AgentParties, io: AgentDemoIo, args: st
     try {
       const billed = await chargeUsage(provider, ref, { label: AGENT_LABEL }, cost);
       // The provider built and pays the transaction; the agent co-signs it.
-      tx[`agentCharge${i + 1}`] = await io.send(billed.built, view.scripts.accountAddress, [agent, provider.wallet]);
+      tx[`agentCharge${i + 1}`] = await io.send(billed.built, accountAddress, [agent, provider.wallet]);
       io.save();
       console.log(`         ✓ paid · ${fmt(billed.left)} left`);
       await awaitAccount(fetcher, ref, networkId, {

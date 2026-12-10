@@ -12,8 +12,7 @@
 # Where commands go: the local devnet when ../.env has INDEXER_URL (start one
 # with `just -f devnet/Justfile dev`), else Demeter (DEMETER_API_KEY). The
 # signing wallet is MNEMONIC. Both live in .env.local (see .env.example).
-# Amounts are in tUSD (e.g. 2.5); a subscription is named by its seed
-# (`txHash#index`, or the start of the hash), as `status` prints it.
+# Amounts are in tUSD (e.g. 2.5). A wallet has one account; `status` shows it.
 
 # Install dependencies only when needed — node_modules is missing, or
 # package.json changed since the last install. Keeps repeat runs fast and quiet.
@@ -29,52 +28,77 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Wallet, merchant, plans and every subscription with what it owes now.
+# Wallet, account, protocol, merchant, plans and every subscription with what it owes now.
 status: _install
     @npx tsx src/cli.ts status
 
-# Set up the network: launch the merchant (Settings), save its plans to
-# ../deployments/<network>.json, and run a demo subscriber through subscribe,
-# charge and cancel (recorded in the same file). Add --demo to run the demo again.
+# Set up the network, each step once: the protocol (its two scripts stored on
+# chain, its rule registered), the merchant (Settings, plans in the directory),
+# a collector with its own charging key, and a demo subscriber whose single
+# account subscribes to three plans, is charged twice and cancels one. Recorded
+# in ../deployments/<network>.json. Add --demo to run the demo on a new account.
 deploy *flags: _install
     npx tsx src/cli.ts deploy {{flags}}
 
-# Publish the merchant's plans in the on-chain directory (the web app lists them)
+# Only the protocol's one-time setup (reference scripts, rule registration).
+protocol-init: _install
+    npx tsx src/cli.ts protocol-init
+
+# Launch only the merchant's Settings and publish its plans.
+merchant-init name="Northwind Studio": _install
+    npx tsx src/cli.ts merchant-init {{name}}
+
+# Publish the merchant's plans in the on-chain directory (the web app lists them).
 publish: _install
     npx tsx src/cli.ts publish
 
-# An AI agent spends from a weekly budget until the chain stops it (--fresh: new budget)
-agent-demo *flags: _install
-    npx tsx src/cli.ts agent-demo {{flags}}
-
-# Launch only the merchant's Settings (the wallet's key becomes the only one allowed to charge).
-merchant-init name="Northwind Studio": _install
-    npx tsx src/cli.ts merchant-init {{name}}
+# Replace the merchant's charging keys (admin wallet): the keys given are the
+# only ones that can charge from then on. No subscriber signs anything.
+rotate-key +keys: _install
+    npx tsx src/cli.ts rotate-key {{keys}}
 
 # Mint test tUSD (testnet only: anyone may) to this wallet, or to <address>.
 token-mint amount="100" address="": _install
     npx tsx src/cli.ts token-mint {{amount}} {{address}}
 
-# Subscribe this wallet to <plan>, depositing <deposit> tUSD.
-subscribe plan deposit: _install
+# Subscribe this wallet to <plan>, adding <deposit> tUSD to its account in the
+# same transaction. The first subscription opens the account.
+subscribe plan deposit="": _install
     npx tsx src/cli.ts subscribe {{plan}} {{deposit}}
 
-# Charge one subscription now, or every due one with "all" (merchant wallet).
-charge id="all": _install
-    npx tsx src/cli.ts charge {{id}}
+# Cancel this wallet's subscription to <plan>: its row leaves the account.
+unsubscribe plan: _install
+    npx tsx src/cli.ts unsubscribe {{plan}}
 
-# Add <amount> tUSD to a subscription (any wallet may).
-topup id amount: _install
-    npx tsx src/cli.ts topup {{id}} {{amount}}
+# Add <amount> tUSD to this wallet's account.
+topup amount: _install
+    npx tsx src/cli.ts topup {{amount}}
 
-# Cancel a subscription: everything returns to the subscriber (subscriber wallet).
-cancel id: _install
-    npx tsx src/cli.ts cancel {{id}}
+# Take <amount> tUSD out of this wallet's account.
+withdraw amount: _install
+    npx tsx src/cli.ts withdraw {{amount}}
 
-# The merchant's collector: charges every due subscription, every 20 s
-# (COLLECTOR_POLL_MS). Long-running: Ctrl-C to stop.
+# Close this wallet's account: everything in it returns to the wallet.
+close: _install
+    npx tsx src/cli.ts close
+
+# One pass of the collector: charge every subscription that is due.
+charge: _install
+    npx tsx src/cli.ts charge
+
+# Gather the payments received at this wallet's address (each arrives as its
+# own output with a receipt) into plain funds.
+sweep: _install
+    npx tsx src/cli.ts sweep
+
+# The collector: charges every due subscription of every merchant that lists
+# its key, every 20 s (COLLECTOR_POLL_MS). Long-running: Ctrl-C to stop.
 collector: _install
     npx tsx src/cli.ts collector
+
+# An AI agent spends from a weekly budget until the chain stops it (--fresh: new budget).
+agent-demo *flags: _install
+    npx tsx src/cli.ts agent-demo {{flags}}
 
 clean:
     @rm -rf node_modules dist

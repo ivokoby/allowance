@@ -34,12 +34,12 @@ test-integration:
     @just -f devnet/Justfile test
 
 # --- Allowance merchant tools (off-chain CLI; see off-chain/Justfile) ---
-# Set up the network in .env: merchant, plans and demo subscriptions, saved to
-# deployments/<network>.json.
+# Set up the network in .env: the protocol (reference scripts), a merchant with
+# its plans, a collector and a demo account, saved to deployments/<network>.json.
 deploy *flags: build-on-chain
     @just -f off-chain/Justfile deploy {{flags}}
 
-# The merchant's collector: charges every due subscription. Long-running.
+# The collector: charges every due subscription. Long-running.
 collector: build-on-chain
     @just -f off-chain/Justfile collector
 
