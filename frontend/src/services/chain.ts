@@ -94,6 +94,8 @@ export function createChainService(dep: Deployment): AllowanceService {
     }
   }
 
+  // The deployment's example transactions stay in the history however many charges follow.
+  const pinned = Object.values(dep.transactions ?? {}).filter((h) => /^[0-9a-f]{64}$/.test(h))
   const depRef: MerchantRef = { keyHash: dep.merchant.keyHash, address: dep.merchant.address, settingsSeed: dep.merchant.settingsSeed }
   addMerchant(
     {
@@ -256,7 +258,7 @@ export function createChainService(dep: Deployment): AllowanceService {
       sync.updatedAt = Date.now()
       sync.ready = true
       try {
-        const next = await readLedger(lib, protocol, token.unit)
+        const next = await readLedger(lib, protocol, token.unit, pinned)
         if (seen) announce(next.filter((e) => !seen!.has(e.id)))
         seen = new Set(next.map((e) => e.id))
         events.value = next

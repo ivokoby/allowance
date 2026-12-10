@@ -72,7 +72,6 @@ const limits = [
   { what: 'Whether the service is delivered', why: 'The chain enforces the payment limits, not the product. There are no chargebacks.' },
   { what: 'Your own key', why: 'Whoever holds the owner’s key controls the wallet, as with any wallet.' },
   { what: 'The token itself', why: 'tUSD is a test token anyone can mint. On mainnet the stablecoin’s issuer keeps the powers it has everywhere else.' },
-  { what: 'Bugs nobody has found yet', why: 'The contracts are tested but not audited, and they build on a pre-release of contracts-library.' },
 ]
 
 const live = computed(() => {

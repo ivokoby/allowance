@@ -129,7 +129,7 @@ const keyName = (hash: string) => (hash === merchant.value.keyHash ? 'the shopâ€
     <div class="stats" :class="{ loading }">
       <div class="stat"><span class="label">Active allowances</span><div class="stat__num">{{ stats.active }}</div></div>
       <div class="stat"><span class="label">Due now</span><div class="stat__num" :style="{ color: stats.due > 0n ? 'var(--c-queue)' : undefined }">{{ formatUnits(stats.due) }}<small>{{ symbol }}</small></div></div>
-      <div class="stat"><span class="label">Collected</span><div class="stat__num amt">{{ formatUnits(stats.collected) }}<small>{{ symbol }}</small></div><div class="stat__aside">{{ payments.length }} payment{{ payments.length === 1 ? '' : 's' }} with a receipt</div></div>
+      <div class="stat"><span class="label">Collected</span><div class="stat__num amt">{{ formatUnits(stats.collected) }}<small>{{ symbol }}</small></div><div class="stat__aside">{{ payments.length === 1 ? '1 payment with a receipt' : `last ${payments.length} payments, each with a receipt` }}</div></div>
       <div class="stat"><span class="label">Held by subscribers</span><div class="stat__num">{{ formatUnits(stats.held) }}<small>{{ symbol }}</small></div><div class="stat__aside">in their own wallets, not yours</div></div>
     </div>
 

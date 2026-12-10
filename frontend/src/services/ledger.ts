@@ -119,14 +119,20 @@ export function digest(lib: Sdk, protocol: Protocol, unit: string, tx: KoiosTx):
   return events
 }
 
-/** The newest events of every account, newest first. Reads only what is not kept yet. */
-export async function readLedger(lib: Sdk, protocol: Protocol, unit: string): Promise<LedgerEvent[]> {
+/**
+ * The newest events of every account, newest first. Reads only what is not
+ * kept yet. `pinned` are transactions to keep in the history however old they
+ * get (the deployment's example ones): a plan charged every few minutes would
+ * otherwise push an account's opening and its other allowances out of the
+ * window within hours.
+ */
+export async function readLedger(lib: Sdk, protocol: Protocol, unit: string, pinned: string[] = []): Promise<LedgerEvent[]> {
   const key = storageKey(protocol)
   const store = loadStore(key)
   const txs = await koiosPost<{ tx_hash: string; block_height: number }[]>(`address_txs?order=block_height.desc&limit=${WINDOW}`, {
     _addresses: [protocol.accountAddress],
   })
-  const hashes = txs.map((t) => t.tx_hash)
+  const hashes = [...new Set([...txs.map((t) => t.tx_hash), ...pinned])]
   const unknown = hashes.filter((h) => store[h] === undefined)
   for (let i = 0; i < unknown.length; i += CHUNK) {
     const infos = await koiosPost<KoiosTx[]>('tx_info', {
