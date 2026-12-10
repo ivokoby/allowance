@@ -123,21 +123,64 @@ Two properties of these scripts shape the transactions:
 
 ## Transactions
 
-1. **Merchant onboarding**: launch a Settings instance whose `WalletConfig` is
-   `{ members: [merchant key hash], threshold: 1 }`. Publish the plan
-   (token, price, interval, payout address) off-chain.
-2. **Subscribe** (signed by the subscriber): mint the wallet NFT with
-   `spenders = [token_period_limit ↦ {0, 0}, full_recipient_allow_list ↦ 0]`,
-   registering both scripts (their `publish` handlers run), then deposit the
-   payment token (for example three periods' worth).
+Built by the off-chain SDK (`off-chain/src/allowance/transactions.ts`). Every
+transaction is returned unsigned: a browser wallet (CIP-30) or a mnemonic
+signs it. Times come from the chain (the latest block), not the local clock.
+
+1. **Merchant onboarding** (signed by the merchant): launch a Settings
+   instance whose `WalletConfig` is `{ members: [merchant key hash],
+   threshold: 1 }`. The plans (token, price, interval, payout address) are
+   published off-chain in `deployments/<network>.json`.
+2. **Subscribe** (signed by the subscriber, the wallet's admin):
+   - spends one of the subscriber's UTxOs as the wallet's one-shot seed;
+   - mints the wallet NFT and registers the three rules (`token_period_limit`,
+     `full_recipient_allow_list`, `asset_deposit_allow_list`), so their
+     `publish` handlers run;
+   - outputs the wallet: 3 ADA, the NFT, the deposit (for example three
+     periods' worth) and the datum
+     `spenders = [token_period_limit ↦ {0, 0}, full_recipient_allow_list ↦ 0]`,
+     `depositors = [asset_deposit_allow_list ↦ 0]`;
+   - outputs a **notice** at the merchant's notice address (see below);
+   - is valid until `anchor + 9 min`, where `anchor` is the start of the slot
+     the chain is in, so the rule's recent-anchor check passes.
 3. **Charge** (signed by the merchant, fee paid by the merchant): spend the
-   wallet UTxO, pay `≤ max_spend − acc` tokens to the merchant, continue the
-   wallet with the new state, invoke both spender scripts, and set the validity
-   range inside the current period.
-4. **Top up**: `Deposit` more tokens; anyone can.
+   wallet UTxO with the merchant's Settings UTxO as a reference input, pay
+   exactly the plan's price to the merchant, continue the wallet with the same
+   lovelace and NFT and the new state, and invoke both spender scripts. The
+   validity range starts at the chain's time and ends at most 2 minutes later,
+   and always before the current period ends. The SDK charges the full price
+   once per period, or nothing (for example when the balance is short).
+4. **Top up**: `Deposit` more of the token, with the same datum; anyone can.
+   The deposit rule refuses any other token.
 5. **Cancel** (signed by the subscriber): `Close` burns the NFT, unregisters
-   both scripts (refunding their deposits) and sends everything to the
+   the three rules (refunding their deposits) and sends everything to the
    subscriber.
+
+### Finding subscriptions: notices
+
+Each subscription lives at its own script address, which nobody can guess.
+The subscribe transaction therefore also leaves a small UTxO (about 1.2 ADA)
+at the merchant's **notice address**, the enterprise address of the merchant's
+key, with the inline datum
+
+`Notice = Constr 0 [version (1), plan_id, seed_tx_hash, seed_index, admin, anchor]`.
+
+With the plan, a notice is enough to re-derive every script of the
+subscription. Readers (the collector, the web app, anyone) **never trust a
+notice**: they re-derive the wallet address and the three script hashes, and
+accept the subscription only if a wallet UTxO with the NFT exists there and its
+datum lists exactly those hashes, in that order, with the library rules'
+`0` marker. A fake or spam notice costs its sender ADA and is ignored. A wallet
+whose subscriber changed its rules (`UpdatePermissions`) no longer matches and
+is no longer charged.
+
+### Collector
+
+Cardano scripts never run on their own, so the merchant runs a collector
+(`just collector`): every 20 s it reads the notices, verifies each subscription
+and submits the charges that are due, one at a time, waiting for each to be
+confirmed. Its key has the merchant's power and nothing more: it can only
+charge within each subscription's rules and only to the merchant's address.
 
 ## Invariants
 
@@ -173,6 +216,16 @@ Two properties of these scripts shape the transactions:
 | Hide funds in a decoy output at the wallet address | NFT-bearing outputs only | `decoy_output_without_nft_counts_as_outflow` |
 | Pay someone else | I4, `full_recipient_allow_list` | library tests; end-to-end tests |
 | Merchant Settings with an invalid threshold | charges fail (funds stay safe) | documented, not a loss of funds |
+| A subscriber registers cheaper rules, or changes them later | off-chain verification of every hash before serving and before each charge | `allowance.test.ts` |
+| Fake or spam notices | off-chain verification; each notice costs its sender ADA | `allowance.test.ts` |
+
+The end-to-end test (`off-chain/src/allowance.integration.test.ts`) runs the
+whole protocol on a local devnet and builds each of these attacks as a real
+transaction, expecting the scripts to refuse it while it is evaluated: a
+second charge in the same period (with honest and with forged state), a
+backdated subscription, a junk-token deposit, a close by the merchant, more
+than the price in one period, a payout to another address, taking ADA out of
+the wallet, and a charge signed by someone who is not the merchant.
 
 Unit tests of the rule live in
 `on-chain/lib/allowance/token_period_limit_logic.test.ak`; tests that run the
@@ -180,6 +233,23 @@ validator's `publish` and `withdraw` handlers with their parameters applied
 live in `on-chain/validators/token_period_limit.ak`.
 
 ## Known limits
+
+- **Cost.** Each charge carries the wallet and rule scripts (about 12 KB), so it
+  costs the merchant about 0.8 ADA in fees. Subscribing locks about 9 ADA that
+  return on cancel (3 in the wallet, 2 per rule as registration deposits) and
+  costs about 2 ADA (fee and notice). Reference scripts do not help today: every
+  wallet's scripts are parameterised and so unique.
+- **Turn-stealing.** Anyone may deposit (zero or more of the token) into a
+  wallet; a deposit that lands just before a charge makes that charge fail
+  and the collector retry. It costs the attacker a fee each time and steals
+  nothing.
+- **Front-running a registration.** As with every contracts-library rule,
+  someone watching the mempool could register a new wallet's rule credential
+  first, making that subscribe transaction fail. It costs them the 2 ADA
+  deposit; the subscriber retries with another seed.
+- **What the protocol does not cover.** That the merchant delivers the
+  service; privacy (everything is public); and the merchant's own Settings (if
+  the merchant closes it, it only blocks its own charges).
 
 - The merchant can charge late in one period and early in the next, so two
   charges can be close together in time; each one still belongs to its own
