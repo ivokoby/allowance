@@ -96,6 +96,36 @@ export async function loadSubscription(
   return result.view;
 }
 
+/**
+ * Wait until a just-created subscription can be read and verified. Public
+ * indexers can lag a few seconds behind a confirmed transaction, and an
+ * asset-filtered address query sometimes more than a plain one.
+ */
+export async function awaitSubscription(
+  fetcher: IFetcher,
+  plan: Plan,
+  ref: SubscriptionRef,
+  networkId: number,
+  options: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<SubscriptionView> {
+  const { timeoutMs = 120_000, pollMs = 4_000 } = options;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let result: Verification | undefined;
+    try {
+      result = await verifySubscription(fetcher, plan, ref, networkId);
+    } catch {
+      // a failed request: try again
+    }
+    if (result?.ok) return result.view;
+    if (result && result.code === "RULES_MODIFIED") throw new AllowanceError(result.code, result.reason);
+    if (Date.now() > deadline) {
+      throw new AllowanceError("WALLET_NOT_FOUND", "The subscription's wallet did not appear in time");
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
 /** A notice found at a merchant's notice address. */
 export interface Notice {
   ref: SubscriptionRef;

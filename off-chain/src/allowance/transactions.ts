@@ -76,13 +76,27 @@ const networkIdOf = (ctx: TxContext) => ctx.builder.network.networkId;
 
 const slotLengthOf = (ctx: TxContext) => ctx.builder.network.slotConfig?.slotLength ?? 1000;
 
-async function build(ctx: TxContext, action: string, parts: PartEntry[]): Promise<BuiltTx> {
-  try {
-    return await ctx.builder.build(parts, { payer: ctx.payer, canSelect: plainFunds });
-  } catch (error) {
-    throw wrapBuildError(action, error);
+/**
+ * Build `parts` paid by `ctx.payer`. Public indexers sometimes answer an
+ * address query with an empty list for a few seconds right after a block
+ * (or from a lagging replica), so a "no UTxOs at all" failure is retried.
+ */
+export async function buildTx(ctx: TxContext, action: string, parts: PartEntry[]): Promise<BuiltTx> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ctx.builder.build(parts, { payer: ctx.payer, canSelect: plainFunds });
+    } catch (error) {
+      const e = error as { code?: unknown; details?: { reason?: unknown } };
+      const emptyAnswer = e?.code === "INSUFFICIENT_FUNDS" && e.details?.reason === "noUtxos";
+      if (!emptyAnswer || attempt >= NO_UTXO_RETRIES) throw wrapBuildError(action, error);
+      await new Promise((resolve) => setTimeout(resolve, NO_UTXO_RETRY_MS));
+    }
   }
 }
+
+const NO_UTXO_RETRIES = 6;
+const NO_UTXO_RETRY_MS = 5_000;
+const build = buildTx;
 
 /** The payer's change address and payment key hash. */
 export async function payerIdentity(ctx: TxContext): Promise<{ address: string; keyHash: string }> {
@@ -262,6 +276,33 @@ export async function charge(
     ...window,
   });
   return { built: await build(ctx, "charge", parts), amount: status.amount, state, view };
+}
+
+/**
+ * Build a charge of any `amount`, skipping the checks `charge` makes, so the
+ * on-chain rules decide alone. For demonstrations: over the price, the
+ * build fails with TX_REJECTED ("the on-chain rules rejected it") because the
+ * scripts are evaluated before anything is signed. Nothing is submitted here.
+ */
+export async function tryCharge(
+  ctx: TxContext,
+  plan: Plan,
+  ref: SubscriptionRef,
+  amount: bigint,
+  options: { now?: number } = {},
+): Promise<BuiltTx> {
+  const fetcher = fetcherOf(ctx);
+  const view = await loadSubscription(fetcher, plan, ref, networkIdOf(ctx));
+  const now = options.now ?? (await chainTime(fetcher));
+  const window = chargeWindow(ref.anchor, plan.interval, now, slotLengthOf(ctx));
+  if (!window) throw new AllowanceError("WINDOW_TOO_SHORT", "The period ends too soon; try in the next one");
+  const state = nextState(ref.anchor, plan.interval, view.state, now, amount);
+  const settingsUtxo = await findSettingsUtxo(ctx, plan.merchant);
+  return build(
+    ctx,
+    "charge",
+    chargeParts({ view, settingsUtxo, amount, state, payoutAddress: plan.merchant.address, signer: plan.merchant.keyHash, ...window }),
+  );
 }
 
 /** The parts of a charge, as given: nothing is checked here. */

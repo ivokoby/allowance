@@ -12,7 +12,9 @@ import { type BuiltTx, MeshWallet, output } from "@meshsdk/core";
 
 import {
   AllowanceError,
+  awaitSubscription,
   awaitTx,
+  buildTx,
   cancel,
   chainTime,
   charge,
@@ -329,13 +331,19 @@ async function deploy(args: string[]) {
   const env = requireEnv();
   const ctx = await contextFromEnv(env);
   let deployment = await ensureMerchant(env, ctx, "Northwind Studio");
-  if (deployment.subscriptions?.live && !args.includes("--demo")) {
+  const fresh = args.includes("--demo");
+  if (deployment.transactions?.cancelPro && !fresh) {
     console.log("The demo subscriptions already exist. Re-run with --demo to create new ones.");
     return;
   }
   const plans = plansOf(deployment);
   const tx = (deployment.transactions ??= {});
   const subs = (deployment.subscriptions ??= {});
+  if (fresh) {
+    for (const key of ["fundDemoSubscriber", "mintTestTokens", "subscribeLive", "chargeLive", "subscribePro", "cancelPro"]) delete tx[key];
+    delete subs.live;
+    delete subs.proCancelled;
+  }
   const save = () => saveDeployment(env.deploymentName, deployment);
 
   // A throwaway demo subscriber. Its mnemonic stays in a gitignored local file.
@@ -352,41 +360,56 @@ async function deploy(args: string[]) {
   const subscriber: TxContext = { builder: ctx.builder, payer: subscriberWallet };
   console.log(`Demo subscriber: ${subscriberAddress}`);
 
-  // Fund it: 40 ADA and 100 tUSD, in one transaction from the merchant.
-  if (!(await topupOnDevnet(ctx.provider, subscriberAddress, "40"))) {
+  // Fund it: 40 ADA from the merchant, then 100 tUSD minted by itself.
+  // Every step is recorded as it lands, so a re-run resumes where one stopped.
+  if (!tx.fundDemoSubscriber && !(await topupOnDevnet(ctx.provider, subscriberAddress, "40"))) {
     console.log("Funding the demo subscriber (40 ADA) …");
     tx.fundDemoSubscriber = await send(
-      await ctx.builder.build([output({ address: subscriberAddress, value: { lovelace: 40_000_000n } })], { payer: ctx.wallet }),
+      await buildTx(ctx, "fund the demo subscriber", [output({ address: subscriberAddress, value: { lovelace: 40_000_000n } })]),
       ctx.provider,
       subscriberAddress,
     );
+    save();
   }
-  console.log("Minting 100 tUSD for the demo subscriber …");
-  tx.mintTestTokens = await send(await mintTestTokens(subscriber, 100_000_000n), ctx.provider, subscriberAddress);
-  save();
+  if (!tx.mintTestTokens) {
+    console.log("Minting 100 tUSD for the demo subscriber …");
+    tx.mintTestTokens = await send(await mintTestTokens(subscriber, 100_000_000n), ctx.provider, subscriberAddress);
+    save();
+  }
 
   // Subscription 1: "live", charged once.
   const live = plans.find((p) => p.id === "live")!;
-  console.log(`Subscribing to "live" with 5 tUSD …`);
-  const first = await subscribe(subscriber, live, 5_000_000n, { ttlMs: subscribeTtl(env) });
-  tx.subscribeLive = await send(first.built, ctx.provider, first.scripts.walletAddress);
-  subs.live = first.ref;
-  save();
-  console.log("Charging it (merchant) …");
-  const charged = await charge(ctx, live, first.ref);
-  tx.chargeLive = await send(charged.built, ctx.provider, first.scripts.walletAddress);
-  save();
+  if (!subs.live) {
+    console.log(`Subscribing to "live" with 5 tUSD …`);
+    const first = await subscribe(subscriber, live, 5_000_000n, { ttlMs: subscribeTtl(env) });
+    tx.subscribeLive = await send(first.built, ctx.provider, first.scripts.walletAddress);
+    subs.live = first.ref;
+    save();
+  }
+  const first = { ref: subs.live };
+  if (!tx.chargeLive) {
+    await awaitSubscription(ctx.provider, live, first.ref, ctx.networkId);
+    console.log("Charging it (merchant) …");
+    const charged = await charge(ctx, live, first.ref);
+    tx.chargeLive = await send(charged.built, ctx.provider, deriveSubscription(live, first.ref, ctx.networkId).walletAddress);
+    save();
+  }
 
   // Subscription 2: "pro", then cancelled by the subscriber.
   const pro = plans.find((p) => p.id === "pro")!;
-  console.log(`Subscribing to "pro" with 10 tUSD …`);
-  const second = await subscribe(subscriber, pro, 10_000_000n, { ttlMs: subscribeTtl(env) });
-  tx.subscribePro = await send(second.built, ctx.provider, second.scripts.walletAddress);
-  subs.proCancelled = second.ref;
-  save();
-  console.log("Cancelling it (subscriber) …");
-  tx.cancelPro = await send((await cancel(subscriber, pro, second.ref)).built, ctx.provider, subscriberAddress);
-  save();
+  if (!subs.proCancelled) {
+    console.log(`Subscribing to "pro" with 10 tUSD …`);
+    const second = await subscribe(subscriber, pro, 10_000_000n, { ttlMs: subscribeTtl(env) });
+    tx.subscribePro = await send(second.built, ctx.provider, second.scripts.walletAddress);
+    subs.proCancelled = second.ref;
+    save();
+  }
+  if (!tx.cancelPro) {
+    await awaitSubscription(ctx.provider, pro, subs.proCancelled, ctx.networkId);
+    console.log("Cancelling it (subscriber) …");
+    tx.cancelPro = await send((await cancel(subscriber, pro, subs.proCancelled)).built, ctx.provider, subscriberAddress);
+    save();
+  }
 
   const derived = deriveSubscription(live, first.ref, ctx.networkId);
   deployment = { ...deployment, scripts: { ...deployment.scripts, demoLiveWallet: derived.walletAddress, demoLiveWalletPolicy: derived.walletHash, demoLiveTokenPeriodLimit: derived.limitHash } };
