@@ -21,5 +21,6 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
-- [`allowance.md`](allowance.md): the Allowance protocol (non-custodial
-  recurring payments on contracts-library smart wallets).
+- [`allowance.md`](allowance.md): the Allowance protocol (pull payments with
+  a hard limit: one account, many allowances, on a smart wallet forked from
+  contracts-library).

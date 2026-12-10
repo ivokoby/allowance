@@ -12,9 +12,29 @@ import { notify } from '@/lib/notify'
 import { formatInterval, formatUnits } from '@/lib/format'
 import type { PermissionRequest } from './types'
 
-export const requests = reactive<PermissionRequest[]>([])
-
 type Wire = Omit<PermissionRequest, 'id' | 'maxSpend'> & { maxSpend: string }
+
+// Pending requests survive a reload of the tab (and nothing more: they are proposals).
+const KEPT = 'allowance:requests:v1'
+
+function kept(): PermissionRequest[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(KEPT) ?? '[]') as (Wire & { id: string })[]
+    return list.map((w) => ({ ...w, maxSpend: BigInt(w.maxSpend) }))
+  } catch {
+    return []
+  }
+}
+
+function keep() {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify(requests.map((r) => ({ ...r, maxSpend: r.maxSpend.toString() }))))
+  } catch {
+    // Storage is off: the requests live as long as the page.
+  }
+}
+
+export const requests = reactive<PermissionRequest[]>(kept())
 
 const b64 = {
   encode: (text: string) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
@@ -56,14 +76,15 @@ export function parseRequest(data: string): Omit<PermissionRequest, 'id'> | null
   }
 }
 
-let next = 1
+let next = requests.length + 1
 
 /** Put a request in front of the owner: a card in the wallet and a notification. */
 export function ask(request: Omit<PermissionRequest, 'id'>, symbol = 'tUSD'): PermissionRequest {
   const same = requests.find((r) => r.label === request.label && r.maxSpend === request.maxSpend && r.interval === request.interval)
   if (same) return same
-  const added: PermissionRequest = { ...request, id: `rq-${next++}` }
+  const added: PermissionRequest = { ...request, id: `rq-${Date.now().toString(36)}-${next++}` }
   requests.push(added)
+  keep()
   notify({
     kind: 'ask',
     title: `${request.from} asks for a budget`,
@@ -76,4 +97,5 @@ export function ask(request: Omit<PermissionRequest, 'id'>, symbol = 'tUSD'): Pe
 export function settle(id: string) {
   const i = requests.findIndex((r) => r.id === id)
   if (i >= 0) requests.splice(i, 1)
+  keep()
 }

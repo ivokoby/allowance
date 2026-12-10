@@ -2,183 +2,254 @@
 
 ## Overview
 
-Allowance brings **recurring payments** (subscriptions, retainers, budgets) to
-Cardano **without custody**. A subscriber keeps the money in their own
-**smart wallet** from IOG's
-[contracts-library](https://github.com/input-output-hk/contracts-library) and
-gives a merchant a narrow permission: *"you may take up to X of this token per
-period, and only pay it to yourself"*. The subscriber can cancel at any time
-and get everything back.
+Allowance brings **pull payments with a hard limit** to Cardano, without
+custody. Card subscriptions work because the merchant can pull money; wallets
+can only push. Here the payer keeps the money in an account only they control
+and writes **allowances** on it:
 
-A subscription is a smart wallet whose `spenders` (scripts that must approve
-every payout) encode the plan:
+> *"This spender may take up to X of this token per period, and only by
+> paying it to this address."*
 
-- **`token_period_limit`** (ours): at most `max_spend` units of one token per
-  `interval`, with periods counted from the subscription start, and nothing
-  else (no lovelace, no other token) may leave the wallet.
-- **`full_recipient_allow_list`** (contracts-library): every output that
-  leaves the wallet on a charge must go to the merchant's address.
+One account holds many allowances. A subscription is an allowance whose
+spender is a merchant. An AI agent's budget is an allowance whose spender is
+the agent's key. A team's retainer with a studio is one more row. The owner
+adds or removes a row with one signature and can take everything out at any
+time.
 
-and whose `depositors` (scripts that must approve every top-up) hold one rule:
+Two scripts do all of it, deployed **once** and shared by every account:
 
-- **`asset_deposit_allow_list`** (contracts-library): only the payment token
-  (and ADA) may be deposited, so nobody can stuff the wallet with junk tokens.
+- **`account`**: the smart wallet. Every account is a UTxO at this one script.
+- **`allowances`**: the rule that decides, row by row, who may take what.
 
-Nobody but the subscriber can close the wallet, and nobody, the merchant
-included, can move more than the plan allows.
+Both build on IOG's
+[contracts-library](https://github.com/input-output-hk/contracts-library)
+(v0.2.0): the account is a fork of its reference smart wallet, and the rule is
+a spender script in that wallet's model, whose period arithmetic is a fork of
+the library's `lovelace_spending_period_limit`. What each fork changes is
+listed under [Validators](#validators).
 
 ## Actors
 
-| Actor      | Role in the smart wallet | Can |
-|------------|--------------------------|-----|
-| Subscriber | `admin` of the wallet (their key) | Create the wallet, deposit, close it (gets every asset and the script deposits back), change its rules. |
-| Merchant   | Member of the wallet's `WalletConfig` (`threshold: 1`), held in a Settings instance | Charge (`Spend`) within the rules. Pays the transaction fee. |
-| Collector  | A merchant backend holding the merchant key | Submits the charges when they are due. It has the merchant's power and nothing more. |
-| Anyone     | — | Top up a wallet (`Deposit`), if its depositor rules allow it. |
+| Actor | What it is on chain | Can |
+|-------|---------------------|-----|
+| Owner | `owner` of an account: a key, or a script (a multisig, a DAO) | Open the account, add and remove allowances, deposit, withdraw, close. Nobody else can. |
+| Spender | Named in one row: a key, or the members of a merchant's Settings | Take tokens within that row's budget, by paying that row's recipient. Nothing else. |
+| Merchant admin | The key that governs a merchant's Settings | Replace the merchant's charging keys. Publish the merchant's plans. |
+| Collector | A process holding one of a merchant's charging keys | Submit the charges when they are due. It has a spender's power and no more. |
+| Anyone | | Add to an account lovelace or a token one of its rows is in. Read everything. |
 
-Cardano scripts never run on their own: every charge is a transaction someone
-submits. That is the collector's job; the merchant dashboard also offers a
-manual "charge now" button.
+Cardano scripts never run by themselves: every charge is a transaction that
+someone submits. That is the collector's job.
 
 ## Assets
 
-- **Wallet NFT**: identifies each smart wallet UTxO (contracts-library).
-- **Payment token**: the token the plan is priced in. On preprod there is no
-  official USD stablecoin, so the demo uses **tUSD**, a test token minted by
-  this project (its policy is described in the off-chain code and its policy
-  id is listed in the README).
-- **Lovelace**: the wallet UTxO keeps its min-UTxO lovelace; each registered
-  spender script also locks a stake registration deposit (2 ADA on preprod),
-  refunded when the script is unregistered on `Close`.
+- **Account NFT**: one per account, asset name `allowance`, under the
+  `account` script's own policy. It proves the UTxO was created through the
+  script's creation check, with its rule run on its first state.
+- **Payment token**: whatever token a row names. Preprod has no official USD
+  stablecoin, so the demo uses **tUSD**, a test token anyone may mint.
+- **Lovelace**: an account holds the minimum its UTxO needs (about 2.5 ADA
+  with one row, more with more rows). It returns to the owner on close.
+- **Settings NFT** (contracts-library): identifies a merchant's Settings UTxO,
+  which lists its charging keys.
+- **Profile token**: marks a merchant's entry in the directory; only the
+  merchant's key can mint it.
 
 ## Validators
 
-### `token_period_limit` (withdraw-0 spender script)
+### `account` (spend and mint, no parameters)
 
-A fork of contracts-library's `lovelace_spending_period_limit` (Apache-2.0).
-It runs as a zero-amount reward withdrawal from its own stake credential,
-which the smart wallet requires on every `Spend`.
+A fork of contracts-library's reference `smart_wallet` (Apache-2.0). It keeps
+the library's `WalletDatum` (two maps of delegated scripts, `spenders` and
+`depositors`, each with its own state), its redeemers, and its deposit and
+withdrawal checks. What changes:
 
-**Parameters** (one script instance per wallet):
+1. **No parameters.** The reference wallet is one script per wallet. This one
+   is the same for everyone: it is stored on chain once and every transaction
+   refers to it, which is most of why a charge is cheap. An account is a UTxO
+   at this script that holds one NFT of this script's policy.
+2. **No signature floor and no admin.** A spend is authorized by the account's
+   spender scripts alone. The `allowances` rule knows the owner and each row's
+   spender, so one account can serve many merchants and agents.
+3. **A spend needs at least one spender script**, since without the floor a
+   wallet with no rules would be open to anyone.
+4. **`UpdatePermissions` is refused.** The rules of an account are fixed when
+   it is created, so a merchant can rely on what it verified.
+5. **What a spend may move is left to the spender scripts.** The owner can
+   then add a subscription and fund it in one transaction.
+6. **`Close` is authorized by the spender scripts** and burns the NFT.
+7. **One account per transaction.** All accounts share a script and an NFT
+   name, and a rule runs once per transaction; with two accounts in it, one
+   run could stand for both.
 
-| Parameter | Type | Meaning |
-|-----------|------|---------|
-| `wallet` | `Credential` | Payment credential of the smart wallet (a script). |
-| `wallet_token_name` | `AssetName` | Asset name of the wallet NFT. |
-| `policy_id`, `asset_name` | `PolicyId`, `AssetName` | The payment token. |
-| `interval` | `Int` | Period length, POSIX ms (e.g. 30 days; 5 minutes in the demo). |
-| `max_spend` | `Int` | Maximum token units per period (the price). |
-| `anchor` | `Int` | Subscription start, POSIX ms. Period *k* is `[anchor + k·interval, anchor + (k+1)·interval)`. |
+Datum: `WalletDatum { spenders: [allowances ↦ AccountState], depositors: [allowances ↦ 0] }`.
 
-**State** (stored under the script hash in the wallet datum's `spenders` map):
-`TokenPeriodState { period, acc_spend }`, where `period` is the end of the
-last charged period (`0` = never charged) and `acc_spend` is what was paid out
-in it.
+| Redeemer | Accepted when |
+|----------|---------------|
+| `Spend` | The UTxO holds the NFT, it is the only account in the transaction, every spender script runs, and the account continues in exactly one output at the same address with the NFT, no reference script and the same script lists. |
+| `Deposit { out_ix }` | The library's deposit check: the depositor scripts run, the account continues with the same datum and loses nothing. |
+| `Close` | Every spender script runs and exactly one NFT is burned. |
+| `UpdatePermissions` | Never. |
+| Mint `Mint` | Exactly one NFT is minted into the transaction's only output at the script, with an inline datum and no reference script; no account is spent; the new account lists at least one spender script, and every script it lists runs. |
+| Mint `Burn` | The library's burn check. |
 
-**`publish`**: registering the stake credential requires
+### `allowances` (withdraw-0 rule, parameter: the `account` script)
 
-- valid parameters (`interval > 0`, `max_spend ≥ 0`, `anchor ≥ 0`);
-- a **recent anchor**: the registering transaction has a finite upper validity
-  bound `upper ≤ anchor + 600 000` (10 minutes). The ledger only accepts a
-  transaction before its upper bound, so the subscription cannot start more
-  than 10 minutes in the past. A future `anchor` is allowed (a free trial);
-- the initial state `{ period: 0, acc_spend: 0 }` in the new wallet datum.
+A spender and depositor script in the smart wallet's model: the account
+requires it to run as a zero-amount withdrawal from its own credential. It is
+registered once per network. Its `publish` handler accepts a registration and
+nothing else, so it can never be unregistered or delegated.
 
-Unregistering is only accepted when the script leaves the wallet
-(contracts-library's `reference_publish`).
+**State**, kept in the account's datum under the rule's hash:
 
-**`withdraw`** (each charge). With `lower`/`upper` the validity bounds and
-`outflow` the wallet's net outflow (inputs minus outputs over the NFT-bearing
-wallet UTxOs):
+```
+AccountState { owner: Credential, seed: OutputReference, table: [Allowance] }
 
-1. Both bounds are finite and `lower ≥ anchor`.
-2. `period = anchor + ((lower − anchor) / interval + 1) · interval`, and the
-   whole validity range lies in `[period − interval, period)`.
-3. `period ≥ state.period` (no charging a past period).
-4. `spend = outflow` of the payment token, `spend ≥ 0`.
-5. `acc = state.acc_spend + spend` if `period == state.period`, else `spend`;
-   `acc ≤ max_spend`.
-6. No other asset (lovelace included) has a positive net outflow.
-7. The wallet output datum stores exactly `{ period, acc_spend: acc }`.
+Allowance {
+  label,                    -- a name for the row, at most 32 bytes
+  spender,                  -- Key { hash } | Members { settings_policy }
+  recipient,                -- the only address the row may pay
+  policy_id, asset_name,    -- the token
+  max_spend, interval,      -- units per period, period length in ms
+  anchor,                   -- start of the first period (POSIX ms)
+  period, acc_spend         -- end of the period last charged, and what was taken in it
+}
+```
 
-### Smart wallet and Settings (contracts-library, unchanged)
+`seed` is an output spent by the transaction that opened the account. No two
+accounts can share one, so it names the account for good. A table holds at
+most 16 rows.
 
-Used as shipped: the wallet spending validator and its NFT minting policy, the
-Settings protocol that holds each merchant's `WalletConfig`,
-`full_recipient_allow_list` and `asset_deposit_allow_list`. See the
-contracts-library specification.
+Period *k* of a row is `[anchor + k·interval, anchor + (k+1)·interval)`.
+Periods are anchored at the row's own start, not at a calendar grid, so the
+n-th charge can never happen before `anchor + (n − 1)·interval`.
 
-Two properties of these scripts shape the transactions:
+**Actions** (the redeemer):
 
-- `full_recipient_allow_list` checks **every** output that does not go back to
-  the wallet, not only the payout. The merchant's change output is one of
-  them, so the merchant signs, pays the fee and receives the payout with **one
-  address**: the one in the allow list.
-- On a `Spend` the core wallet does not let the wallet's lovelace grow, and our
-  rule does not let it shrink. The wallet datum grows by a few bytes on the
-  first charge (the state goes from `{0, 0}` to real numbers), which raises its
-  min-UTxO. A wallet created with the bare minimum would therefore fail its
-  first charge; wallets are created with a fixed **3 ADA**, refunded on
-  `Close`.
+`Open`: an account is created.
+
+- The transaction spends no account and creates exactly one, minting its NFT.
+- The account lists this rule, and nothing else, as its spender and as its
+  depositor, at an address without a stake credential.
+- `seed` is an output this transaction spends.
+- The owner authorizes it, so nobody can open an account in someone else's
+  name with rows of their own.
+- Every row is **fresh**: positive `interval` and `max_spend`, nothing charged
+  yet (`period = 0`, `acc_spend = 0`), and a **recent start**: the transaction
+  has a finite upper validity bound no later than `anchor + 10 minutes`. The
+  ledger only accepts a transaction before that bound, so nobody can be
+  granted periods in the past. A future `anchor` (a free trial) is fine.
+
+`Manage`: the owner changes the account.
+
+- The owner authorizes it.
+- Either the account ends (no account output, NFT burned), or it continues
+  with the same `owner` and `seed` and a table in which every row is one of
+  the old rows, unchanged, or a fresh one. Rows are added and removed, never
+  edited, so a row's counters only move through `Charge`.
+- Funds move freely: they are the owner's.
+
+`Charge { index }`: the spender of row `index` takes tokens.
+
+1. The row's spender authorizes it: the key signs, or enough members of the
+   Settings instance sign (the Settings UTxO is a reference input, found by
+   its NFT).
+2. Both validity bounds are finite, `lower ≥ anchor`, and the whole range lies
+   in one period. That period is the one being charged.
+3. `period ≥ row.period`: no charging a past period.
+4. The account loses a positive amount of the row's token **and nothing else
+   changes in its value**: no lovelace and no other token leaves or enters.
+5. `acc = row.acc_spend + amount` if the period is the stored one, else
+   `amount`; `acc ≤ max_spend`. A missed period is gone: the limit never adds
+   up.
+6. At least `amount` reaches the row's `recipient`, in outputs whose inline
+   datum is the `Receipt { account: seed, label, period }` of this charge.
+7. The new datum is the old one with only this row's `period` and `acc_spend`
+   updated. No other row, the owner, the seed or the script lists can change.
+
+A charge may take **part** of the budget: several charges fit in one period as
+long as their sum stays within `max_spend`. That is metered billing (an API
+that bills per request) with a cap the payer set.
+
+`TopUp`: anyone adds funds.
+
+- The account continues at the same address with the same datum and no
+  reference script, loses nothing, and gains only lovelace or a token one of
+  its rows is in. Tokens the account has no use for cannot be pushed into it.
+
+### Settings (contracts-library, unchanged)
+
+A merchant's charging keys live in a Settings instance: a UTxO, found by its
+NFT, that lists `members` and a `threshold`. A subscription names the Settings
+policy, not a key, so the merchant replaces its keys (two transactions by its
+admin key: propose, then apply) and no subscriber signs anything. From the
+second transaction on, the old keys cannot charge.
 
 ## Transactions
 
-Built by the off-chain SDK (`off-chain/src/allowance/transactions.ts`). Every
-transaction is returned unsigned: a browser wallet (CIP-30) or a mnemonic
-signs it. Times come from the chain (the latest block), not the local clock.
+Built by the off-chain SDK (`off-chain/src/allowance/transactions.ts`). Each
+is returned unsigned; a browser wallet (CIP-30) or a mnemonic signs it. Times
+come from the chain, not the local clock.
 
-1. **Merchant onboarding** (signed by the merchant): launch a Settings
-   instance whose `WalletConfig` is `{ members: [merchant key hash],
-   threshold: 1 }`. The plans (token, price, interval, payout address) are
-   published off-chain in `deployments/<network>.json`.
-2. **Subscribe** (signed by the subscriber, the wallet's admin):
-   - spends one of the subscriber's UTxOs as the wallet's one-shot seed;
-   - mints the wallet NFT and registers the three rules (`token_period_limit`,
-     `full_recipient_allow_list`, `asset_deposit_allow_list`), so their
-     `publish` handlers run;
-   - outputs the wallet: 3 ADA, the NFT, the deposit (for example three
-     periods' worth) and the datum
-     `spenders = [token_period_limit ↦ {0, 0}, full_recipient_allow_list ↦ 0]`,
-     `depositors = [asset_deposit_allow_list ↦ 0]`;
-   - outputs a **notice** at the merchant's notice address (see below);
-   - is valid until `anchor + 9 min`, where `anchor` is the start of the slot
-     the chain is in, so the rule's recent-anchor check passes.
-3. **Charge** (signed by the merchant, fee paid by the merchant): spend the
-   wallet UTxO with the merchant's Settings UTxO as a reference input, pay
-   exactly the plan's price to the merchant, continue the wallet with the same
-   lovelace and NFT and the new state, and invoke both spender scripts. The
-   validity range starts at the chain's time and ends at most 2 minutes later,
-   and always before the current period ends. The SDK charges the full price
-   once per period, or nothing (for example when the balance is short).
-4. **Top up**: `Deposit` more of the token, with the same datum; anyone can.
-   The deposit rule refuses any other token.
-5. **Cancel** (signed by the subscriber): `Close` burns the NFT, unregisters
-   the three rules (refunding their deposits) and sends everything to the
-   subscriber.
+**Once per network**
 
-### Finding subscriptions: notices
+1. *Store the scripts*: two transactions put `account` and `allowances` in
+   outputs at an address nobody can spend from (a native script that can
+   never be satisfied), to be used as reference scripts.
+2. *Register the rule*: registers the `allowances` credential, so its
+   withdrawals can run.
 
-Each subscription lives at its own script address, which nobody can guess.
-The subscribe transaction therefore also leaves a small UTxO (about 1.2 ADA)
-at the merchant's **notice address**, the enterprise address of the merchant's
-key, with the inline datum
+**Merchant**
 
-`Notice = Constr 0 [version (1), plan_id, seed_tx_hash, seed_index, admin, anchor]`.
+3. *Open a shop*: one transaction launches the merchant's Settings and
+   publishes its plans in the directory.
+4. *Publish plans*: a newer profile replaces the older one for readers.
+5. *Replace the charging keys*: propose, then apply.
+6. *Charge*: spends the account with `Spend`, runs the rule with
+   `Charge { index }`, pays the recipient in an output tagged with the
+   receipt, and continues the account with the row's counters updated. The
+   charging key signs and pays the fee. The validity range is short and always
+   ends before the period does.
+7. *Gather the payments*: each payment arrives as its own output with its
+   receipt; this spends them into plain funds.
 
-With the plan, a notice is enough to re-derive every script of the
-subscription. Readers (the collector, the web app, anyone) **never trust a
-notice**: they re-derive the wallet address and the three script hashes, and
-accept the subscription only if a wallet UTxO with the NFT exists there and its
-datum lists exactly those hashes, in that order, with the library rules'
-`0` marker. A fake or spam notice costs its sender ADA and is ignored. A wallet
-whose subscriber changed its rules (`UpdatePermissions`) no longer matches and
-is no longer charged.
+**Owner**
+
+8. *Subscribe*: with no account yet, opens one with the deposit and the first
+   row (`Open`). With an account, adds the row and the deposit (`Manage`).
+   Either way it is one transaction and one signature.
+9. *Give an agent a budget*: `Manage` adding a row whose spender is the
+   agent's key and whose recipient is the provider it may pay.
+10. *Cancel / revoke*: `Manage` removing the row.
+11. *Add funds*: `Manage` by the owner, or `TopUp` by anyone.
+12. *Withdraw*: `Manage` taking tokens out.
+13. *Close*: `Manage` with no account output; the NFT is burned and every
+    asset returns to the owner.
+
+### Finding accounts
+
+Every account lives at one address. One query of that address returns them
+all, and each datum says who owns it and what each row allows. An owner finds
+their account from their key; a merchant finds its subscribers by looking for
+rows that name its Settings and its payout address with a plan's terms. There
+is nothing else to index and no off-chain registry.
+
+Readers do not trust a UTxO because it sits at the address: they require the
+account NFT (which only the creation check can mint) and decode the datum
+strictly.
+
+### Receipts
+
+Every payment is an output at the recipient's address whose datum names the
+account, the row and the period it pays for. A merchant reconciles its income
+from its own address alone: which subscriber paid, for which plan, for which
+period, in which transaction. The web app exports this as CSV.
 
 ### Finding merchants: the directory
 
-A merchant publishes its plans so that any app can list it and let people
-subscribe, without a configuration file or a server. A **profile** is a UTxO
-at the directory address with the inline datum
+A merchant publishes its plans so any app can list it, with no configuration
+file and no server. A **profile** is a UTxO at the directory address with the
+inline datum
 
 `Profile = Constr 0 [version (1), name, key_hash, payout_address, settings_seed_tx,
 settings_seed_index, token_policy, token_name, [Constr 0 [plan_id, title,
@@ -187,102 +258,124 @@ description, price, interval, suggested_periods]], published_at]`
 and one **profile token**, minted under the native policy `sig(key_hash)`.
 
 - The directory address belongs to a native script that can never be
-  satisfied (a signature by a key that is only a hash of a label, in a
-  transaction that expired before slot 0), so nobody can move or delete a
-  profile, and the address holds nothing but Allowance profiles.
+  satisfied, so nobody can move or delete a profile.
 - Only the merchant's key can mint its profile token, so a profile that holds
-  `sig(key_hash)`'s token was published by that key. Readers also require the
-  payout address to belong to the same key, and (in the web app) the
-  merchant's Settings UTxO to exist.
+  it was published by that key. Readers also require the payout address to
+  belong to the same key.
 - A merchant updates its plans by publishing a newer profile; readers take the
-  one with the highest `published_at` per key. Subscriptions are unaffected:
-  each one is bound to the plan it was created with.
-- Opening a shop is one transaction: the Settings launch and the first profile.
+  one with the highest `published_at` per key. Existing subscriptions are
+  unaffected: each row carries its own terms.
 
 The directory is a convenience for discovery. It grants nothing: what a
-merchant may charge is still decided only by each subscriber's wallet rules.
+merchant may take is decided only by the rows each owner wrote.
 
 ### Collector
 
-Cardano scripts never run on their own, so the merchant runs a collector
-(`just collector`): every 20 s it reads the notices, verifies each subscription
-and submits the charges that are due, one at a time, waiting for each to be
-confirmed. Its key has the merchant's power and nothing more: it can only
-charge within each subscription's rules and only to the merchant's address.
+`just collector` reads the account address every 20 s and submits the charges
+that are due, one at a time, waiting for each to confirm. It serves every
+merchant in the directory whose Settings lists its key, so one collector can
+work for many merchants: a merchant opts in by adding the key and out by
+removing it.
 
 ## Invariants
 
-- **I1 · Budget.** For every period *k*, the tokens paid out of the wallet
-  with a validity range inside period *k* total at most `max_spend`.
+- **I1 · Budget.** For every row and every period, the tokens that leave the
+  account under that row total at most `max_spend`.
 - **I2 · Nothing earlier than agreed.** Before `anchor + (n − 1)·interval`, at
-  most `(n − 1)·max_spend` has left the wallet. In particular, a new
-  subscriber cannot be charged twice in a row right after subscribing, which a
-  fixed calendar grid would allow.
-- **I3 · Only the token.** A charge cannot reduce the wallet's lovelace or any
-  other asset.
-- **I4 · Only to the merchant.** Every payout goes to an allow-listed address
-  (`full_recipient_allow_list`).
-- **I5 · Exit.** The subscriber can always `Close` and recover all assets and
-  the script deposits; the merchant cannot block it.
-- **I6 · No catch-up.** Missed periods do not accumulate: a late charge gets
-  one period's budget.
+  most `(n − 1)·max_spend` has left under a row.
+- **I3 · Only the token.** A charge cannot change the account's lovelace or
+  any other asset.
+- **I4 · Only to the recipient.** What a charge takes reaches the row's
+  recipient, with a receipt.
+- **I5 · Rows are independent.** Charging one row cannot change, reset, add or
+  remove another, nor the owner, nor the rules.
+- **I6 · Exit.** The owner can always remove a row, withdraw, or close and
+  recover every asset. No spender can prevent it.
+- **I7 · No catch-up.** Missed periods do not accumulate.
+- **I8 · Fixed rules.** An account's scripts never change after it is opened.
 
 ## Threats and how they are handled
 
 | Attack | Handled by | Test |
 |--------|------------|------|
-| Charge more than the price in a period, or twice | I1, rule step 5 | `over_cap_in_one_charge_rejected`, `second_charge_in_same_period_rejected` |
-| Collect several missed periods at once | I6, rule step 5 | `missed_periods_cannot_be_collected_at_once` |
-| Validity range across a period end, unbounded, or backdated | rule steps 1–3 | `validity_range_crossing_period_end_rejected`, `unbounded_validity_range_rejected`, `backdated_charge_rejected` |
-| Charge before the subscription starts | rule step 1 | `charge_before_anchor_rejected` |
-| Backdate the subscription start to charge twice in a row | `publish`: recent anchor | `publish_register_with_backdated_anchor_rejected`, `publish_register_past_the_anchor_limit_rejected`, `publish_register_without_upper_bound_rejected`, `anchor_recent_*` |
-| Unregister the rule out of band to block charges | `publish`: only when leaving | `publish_unregister_while_still_listed_rejected` |
-| Fill the wallet with junk tokens until a charge no longer fits in a transaction | `asset_deposit_allow_list` | end-to-end tests |
+| Charge more than the limit, or twice in a period | I1, charge step 5 | `over_cap_in_one_charge_rejected`, `second_charge_in_same_period_rejected` |
+| Collect several missed periods at once | I7, step 5 | `missed_periods_cannot_be_collected_at_once` |
+| A validity range across a period end, unbounded, or backdated | steps 2–3 | `validity_range_crossing_period_end_rejected`, `unbounded_validity_range_rejected`, `backdated_charge_rejected` |
+| Charge before the row starts | step 2 | `charge_before_anchor_rejected` |
 | Double charge around a calendar boundary | anchored periods | `grid_boundary_does_not_reset_the_budget` |
-| Take ADA or other tokens | I3, rule step 6 | `lovelace_outflow_rejected`, `other_token_outflow_rejected` |
-| Forge or drop the state | rule step 7 | `understated_spend_in_new_state_rejected`, `wrong_period_in_new_state_rejected`, `missing_state_in_output_rejected` |
-| Hide funds in a decoy output at the wallet address | NFT-bearing outputs only | `decoy_output_without_nft_counts_as_outflow` |
-| Pay someone else | I4, `full_recipient_allow_list` | library tests; end-to-end tests |
-| Merchant Settings with an invalid threshold | charges fail (funds stay safe) | documented, not a loss of funds |
-| A subscriber registers cheaper rules, or changes them later | off-chain verification of every hash before serving and before each charge | `allowance.test.ts` |
-| Fake or spam notices | off-chain verification; each notice costs its sender ADA | `allowance.test.ts` |
-| Impersonate a merchant in the directory | profile token minted only by the merchant's key; payout address must be that key's | `directory.test.ts` |
+| Backdate a row to charge twice in a row | fresh rows: recent start | `open_with_a_backdated_row_rejected`, `owner_cannot_add_a_backdated_row`, `anchor_recent_*` |
+| Take ADA or another token with the payment | I3, step 4 | `lovelace_outflow_rejected`, `other_token_outflow_rejected` |
+| Pay someone other than the recipient | I4, step 6 | `payment_to_another_address_rejected`, `payment_short_of_the_outflow_rejected` |
+| Reuse a receipt of another account or period | step 6 | `payment_with_another_accounts_receipt_rejected`, `payment_with_another_periods_receipt_rejected` |
+| Lie about the counters, or drop the table | step 7 | `understated_spend_in_new_state_rejected`, `wrong_period_in_new_state_rejected`, `missing_table_in_output_rejected` |
+| Raise the budget or change the recipient while charging | step 7 | `raising_the_budget_while_charging_rejected`, `changing_the_recipient_while_charging_rejected` |
+| A spender touching another row | I5 | `spender_cannot_use_another_rows_budget`, `spender_cannot_reset_another_row`, `spender_cannot_remove_another_row`, `spender_cannot_add_a_row` |
+| Charge with a key that is not the spender's (the owner's included) | step 1 | `charge_without_the_spender_signature_rejected`, `charge_signed_by_the_owner_alone_rejected` |
+| A charging key the merchant replaced | Settings read on every charge | `rotated_out_key_may_not_charge`, `rotated_in_key_may_charge` |
+| A spender managing, emptying or closing the account | `Manage` needs the owner | `spender_cannot_manage`, `spender_cannot_close_the_account`, `charge_that_closes_the_account_rejected` |
+| Take the account over | `owner` and `seed` never change | `owner_cannot_hand_the_account_over`, `charge_that_changes_the_owner_rejected` |
+| Open an account in someone's name with hostile rows | `Open` needs the owner | `open_without_the_owner_rejected` |
+| Fill the account with junk tokens until no charge fits | `TopUp` takes only useful tokens | `top_up_with_a_junk_token_rejected`, `charge_that_adds_a_junk_token_rejected` |
+| "Deposit" while rewriting the table or taking funds | `TopUp` keeps the datum, loses nothing | `top_up_that_resets_a_row_rejected`, `top_up_that_takes_tokens_rejected` |
+| Spend two accounts in one transaction so one run of the rule covers both | one account per transaction | `two_accounts_in_one_transaction_rejected` |
+| Swap, add or drop the account's rules | I8 | `spend_that_swaps_the_rule_rejected`, `update_permissions_refused` |
+| Spend an account without running the rule | account validator | `spend_without_the_rule_rejected`, `spend_signed_by_the_owner_without_the_rule_rejected` |
+| A fake account (a UTxO at the address without the NFT) | NFT required; readers check it | `spend_of_a_utxo_without_the_nft_rejected` |
+| Impersonate a merchant in the directory | profile token only the merchant's key mints | `directory.test.ts` |
 
 The end-to-end test (`off-chain/src/allowance.integration.test.ts`) runs the
-whole protocol on a local devnet and builds each of these attacks as a real
-transaction, expecting the scripts to refuse it while it is evaluated: a
-second charge in the same period (with honest and with forged state), a
-backdated subscription, a junk-token deposit, a close by the merchant, more
-than the price in one period, a payout to another address, taking ADA out of
-the wallet, and a charge signed by someone who is not the merchant.
+whole protocol on a local devnet: setup, a merchant whose admin key, charging
+key and payout address are three different wallets, one subscriber with one
+account holding a subscription and an agent's budget, a key rotation, top-ups,
+cancel, withdraw and close. Along the way it builds each attack above that can
+be tried with a transaction exactly as an attacker would, and expects the
+scripts to refuse it while it is evaluated.
 
-Unit tests of the rule live in
-`on-chain/lib/allowance/token_period_limit_logic.test.ak`; tests that run the
-validator's `publish` and `withdraw` handlers with their parameters applied
-live in `on-chain/validators/token_period_limit.ak`.
+On-chain tests: `on-chain/lib/allowance/table.test.ak` (the rule),
+`on-chain/validators/allowances.ak` and `on-chain/validators/account.ak` (the
+handlers, called the way the ledger calls them).
+
+## Costs, measured on preprod
+
+| Transaction | Network fee | ADA set aside |
+|-------------|-------------|---------------|
+| Charge | 0.41 to 0.44 ADA, paid by whoever charges | about 1.2 ADA travels with the payment (the minimum an output must hold); it lands at the merchant's own address |
+| Subscribe (opens the account) | about 0.37 ADA | about 2.5 ADA in the account, back on close |
+| Add an allowance to an account | about 0.39 ADA | a little more ADA in the account per row |
+| Cancel, add funds, withdraw, close | 0.35 to 0.42 ADA | none |
+| Gather received payments | about 0.17 ADA | none; it frees the ADA that travelled with them |
+| Replace the charging keys | about 0.31 ADA each of the two steps | none |
+
+The end-to-end test prints these for a local devnet on every run. The scripts
+are referenced, not carried: a charge is small whatever the number of accounts
+(the same account opened with its scripts attached costs 0.62 ADA instead of
+0.37). Opening an account registers nothing, so it locks no stake
+deposits.
 
 ## Known limits
 
-- **Cost.** Each charge carries the wallet and rule scripts (about 12 KB), so it
-  costs the merchant about 0.8 ADA in fees. Subscribing locks about 9 ADA that
-  return on cancel (3 in the wallet, 2 per rule as registration deposits) and
-  costs about 2 ADA (fee and notice). Reference scripts do not help today: every
-  wallet's scripts are parameterised and so unique.
-- **Turn-stealing.** Anyone may deposit (zero or more of the token) into a
-  wallet; a deposit that lands just before a charge makes that charge fail
-  and the collector retry. It costs the attacker a fee each time and steals
-  nothing.
-- **Front-running a registration.** As with every contracts-library rule,
-  someone watching the mempool could register a new wallet's rule credential
-  first, making that subscribe transaction fail. It costs them the 2 ADA
-  deposit; the subscriber retries with another seed.
+- **A charge has a fixed cost.** About 0.42 ADA whatever the amount, so very
+  small payments are better billed together: a metered row can be charged
+  once per period, or when what is owed justifies the fee.
+- **The protocol takes no fee on chain.** See the README for how the project
+  expects to pay for itself.
+- **Turn-stealing.** Anyone may add funds to an account; a deposit that lands
+  just before a charge makes that charge fail and the collector retry. It
+  costs the attacker a fee each time and takes nothing.
+- **One account per transaction** means a collector charges accounts one by
+  one. Many rows of one account are also charged one per transaction.
+- **A table holds at most 16 rows**, so that a charge stays affordable.
+- **Two charges can be close in time**: late in one period and early in the
+  next. Each still belongs to its own full period (I1, I2).
+- **Reading needs an indexer.** The SDK works with any MeshJS provider (Koios,
+  Blockfrost, a node of your own). The web app keeps the last state it read
+  and its hosted proxy serves the last good answer when the indexer fails, so
+  an outage makes the app read-only instead of blank; it cannot make it
+  submit.
 - **What the protocol does not cover.** That the merchant delivers the
-  service; privacy (everything is public); and the merchant's own Settings (if
-  the merchant closes it, it only blocks its own charges).
-
-- The merchant can charge late in one period and early in the next, so two
-  charges can be close together in time; each one still belongs to its own
-  full period (I1, I2).
-- The plan's price and interval are fixed per wallet. Changing them means the
-  subscriber updates the wallet's rules (`UpdatePermissions`) or opens a new
-  subscription.
+  service; privacy (everything is public); the merchant's own Settings (a
+  merchant that closes it only blocks its own charges); and the payer's
+  choice of spender (a `Members` row trusts whichever Settings policy the
+  owner wrote, within that row's budget and recipient).
+- **Pre-release dependencies.** contracts-library v0.2.0 is not audited, and
+  neither is this code.

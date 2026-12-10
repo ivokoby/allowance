@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Allowance — pitch</title>
+<!--
+  The pitch, one section per slide (1280 × 720). Edit the text here and
+  rebuild the PDF as pitch/README.md says.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  :root {
+    --bg: #050505; --fg: #fafafa; --g1: #a3a3a3; --g2: #737373; --g3: #404040;
+    --line: rgba(255,255,255,.09); --surface: #0b0b0b;
+    --mint: #86efac; --green: #22c55e; --blue: #3b82f6; --purple: #a855f7; --amber: #eab308; --teal: #2dd4bf; --red: #ef4444;
+    --font: 'Geist', 'Segoe UI', system-ui, sans-serif;
+    --serif: 'Instrument Serif', 'Times New Roman', serif;
+    --mono: 'Geist Mono', ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--fg); font-family: var(--font); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  section {
+    width: 1280px; height: 720px; padding: 64px 72px 56px; position: relative; overflow: hidden;
+    page-break-after: always; break-after: page; display: flex; flex-direction: column;
+    background: var(--bg);
+  }
+  section:last-child { page-break-after: auto; break-after: auto; }
+  /* pitch.html#s3 shows one slide alone */
+  body:has(section:target) section:not(:target) { display: none; }
+  .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--g2); display: flex; align-items: center; gap: 10px; }
+  .eyebrow i { width: 8px; height: 8px; background: var(--green); display: inline-block; }
+  h1 { font-weight: 500; font-size: 46px; line-height: 1.08; letter-spacing: -0.025em; margin-top: 18px; max-width: 1000px; }
+  h1 em, .it { font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--g1); font-size: 1.1em; letter-spacing: -0.01em; }
+  h1 b { color: var(--mint); font-weight: 500; }
+  p.lead { font-size: 20px; line-height: 1.45; color: var(--g1); margin-top: 18px; max-width: 880px; }
+  .body { margin-top: 36px; flex: 1; display: flex; flex-direction: column; justify-content: center; padding-bottom: 28px; }
+  .foot { position: absolute; left: 72px; right: 72px; bottom: 28px; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--g3); }
+  .amt { color: var(--mint); }
+  .cols { display: grid; gap: 20px; }
+  .c2 { grid-template-columns: 1fr 1fr; } .c3 { grid-template-columns: repeat(3, 1fr); } .c4 { grid-template-columns: repeat(4, 1fr); }
+  .card { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 22px 24px; }
+  .card h3 { font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+  .card p { font-size: 16px; line-height: 1.5; color: var(--g1); margin-top: 8px; }
+  .big { font-size: 54px; font-weight: 500; letter-spacing: -0.03em; line-height: 1; }
+  .big small { font-size: 18px; color: var(--g2); font-weight: 400; letter-spacing: 0; margin-left: 6px; }
+  .cap { font-size: 15.5px; color: var(--g1); margin-top: 12px; line-height: 1.45; }
+  .src { font-size: 12px; color: var(--g2); margin-top: auto; padding-top: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 18px; }
+  th { text-align: left; font-weight: 400; color: var(--g2); font-size: 13px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  td { padding: 16px 14px; border-bottom: 1px solid var(--line); color: var(--g1); }
+  td:first-child { color: var(--fg); }
+  .yes { color: var(--mint); } .no { color: var(--red); } .dim { color: var(--g3); }
+  .hl { background: rgba(134,239,172,.06); }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .row:last-child { border-bottom: 0; }
+  .row .who { display: flex; align-items: center; gap: 12px; }
+  .row .who small { display: block; color: var(--g2); font-size: 13px; }
+  .dot { width: 10px; height: 10px; display: inline-block; }
+  .mono { font-family: var(--mono); font-size: 13px; }
+  ul.checks { list-style: none; display: grid; gap: 14px; }
+  ul.checks li { font-size: 17px; line-height: 1.4; color: var(--g1); padding-left: 24px; position: relative; }
+  ul.checks li::before { content: ''; position: absolute; left: 0; top: 8px; width: 9px; height: 9px; background: var(--teal); }
+  ul.checks li b { color: var(--fg); font-weight: 500; }
+  .shot { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #000; }
+  .shot img { display: block; width: 100%; }
+  .q { font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+  .a { font-size: 16px; line-height: 1.5; color: var(--g1); margin-top: 8px; }
+  .tag { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--line); color: var(--g1); }
+  .tag.live { color: var(--mint); border-color: rgba(134,239,172,.3); }
+  .tag.next { color: var(--amber); border-color: rgba(234,179,8,.3); }
+  .hero { padding: 0; }
+  /* The waves of the app's hero: the right part of img/hero.png, enlarged, without its header and footer. */
+  .hero .waves { position: absolute; right: 0; top: 0; width: 700px; height: 720px; background: url(img/hero.png) no-repeat -756px -78px / 1620px auto; opacity: .8; }
+  .hero .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #050505 46%, rgba(5,5,5,0) 68%), linear-gradient(0deg, #050505 4%, rgba(5,5,5,0) 22%); }
+  .hero .in { position: relative; padding: 64px 72px; display: flex; flex-direction: column; height: 100%; }
+  .hero .name { font-family: var(--serif); font-style: italic; font-size: 150px; line-height: .9; letter-spacing: -0.02em; margin-top: auto; }
+  .hero .line { font-size: 30px; font-weight: 500; letter-spacing: -0.02em; margin-top: 26px; }
+  .hero .sub { font-size: 19px; color: var(--g1); margin-top: 12px; max-width: 640px; line-height: 1.45; }
+  .hero .meta { margin-top: 34px; display: flex; gap: 28px; font-family: var(--mono); font-size: 13px; color: var(--g1); }
+  .hero .meta b { color: var(--fg); font-weight: 500; }
+</style>
+</head>
+<body>
+
+<!-- 1 -->
+<section id="s1" class="hero">
+  <div class="waves"></div>
+  <div class="shade"></div>
+  <div class="in">
+    <div class="eyebrow"><i></i> Cardano DevX Hackathon · December 2026</div>
+    <div class="name">Allowance</div>
+    <div class="line">Cards can pull money. Wallets can only push.</div>
+    <div class="sub">Allowance adds the pull to Cardano, with a limit the chain enforces: a fixed amount per period, to one address, until you cancel.</div>
+    <div class="meta"><span><b>Live on preprod</b> · allowance-cardano.pages.dev</span><span>github.com/ivokoby/allowance</span><span>Ivo · @ivokoby</span></div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section id="s2">
+  <div class="eyebrow"><i></i> The problem</div>
+  <h1>The dollars are on Cardano. <em>They have nowhere to go.</em></h1>
+  <div class="body">
+    <div class="cols c3">
+      <div class="card"><div class="big amt">$67M</div><div class="cap">in stablecoins on Cardano, from five issuers. USDCx arrived in February 2026.</div></div>
+      <div class="card"><div class="big">1<small>%</small></div><div class="cap">of what its largest lending market holds is being borrowed. Supply is not the problem. Demand is.</div></div>
+      <div class="card"><div class="big">47.5<small>/ 100</small></div><div class="cap">is the score of the payments category, the one with the highest weight. No way to run an invoice-to-payment cycle.</div></div>
+    </div>
+    <p class="lead" style="margin-top:34px">A business that wants to be paid every month in stablecoins has two options today: ask the customer to sign a transfer every time, or hold the customer's money. Neither is a subscription.</p>
+    <div class="src">Figures: Cardano DeFi Ecosystem Audit, AlphaGrowth, September 2026 (data as of August 2026).</div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>2</span></div>
+</section>
+
+<!-- 3 -->
+<section id="s3">
+  <div class="eyebrow"><i></i> Why wallets cannot do it</div>
+  <h1>A subscription needs the merchant to pull. <em>A limit makes that safe.</em></h1>
+  <div class="body">
+    <table>
+      <thead><tr><th></th><th>Card on file</th><th>Wallet transfer</th><th class="hl">Allowance</th></tr></thead>
+      <tbody>
+        <tr><td>The merchant charges on its own</td><td class="yes">yes</td><td class="no">no, you sign each time</td><td class="hl yes">yes</td></tr>
+        <tr><td>A hard limit the payer sets</td><td class="no">no, the merchant decides</td><td class="dim">not applicable</td><td class="hl yes">yes, enforced by the chain</td></tr>
+        <tr><td>The money stays with the payer until charged</td><td class="dim">in the bank</td><td class="yes">yes</td><td class="hl yes">yes</td></tr>
+        <tr><td>Cancel without asking anyone</td><td class="no">no</td><td class="yes">yes</td><td class="hl yes">yes, one signature</td></tr>
+        <tr><td>Works without a bank or a card network</td><td class="no">no</td><td class="yes">yes</td><td class="hl yes">yes</td></tr>
+      </tbody>
+    </table>
+    <p class="lead">An allowance says: <span style="color:var(--fg)">this spender may take up to <span class="amt">10 tUSD</span> / 30 days, and only by paying this address.</span> Anything else is not a valid transaction.</p>
+  </div>
+  <div class="foot"><span>Allowance</span><span>3</span></div>
+</section>
+
+<!-- 4 -->
+<section id="s4">
+  <div class="eyebrow"><i></i> The product</div>
+  <h1>One wallet. <em>Many allowances.</em></h1>
+  <div class="body">
+    <div class="cols" style="grid-template-columns: 1.25fr 1fr; align-items: start;">
+      <div class="shot"><img src="img/wallet.png" alt="The wallet page of the web app" /></div>
+      <div>
+        <ul class="checks">
+          <li><b>One account, one balance.</b> Every subscription and every budget is a row on it. No wallet per subscription.</li>
+          <li><b>One signature to add or remove a row.</b> Adding one locks no new deposit.</li>
+          <li><b>The money is yours until it is charged.</b> Withdraw or close at any time; everything comes back.</li>
+          <li><b>Readable without a wallet.</b> The live app opens on a real account being charged every five minutes, and a sandbox lets anyone try every action.</li>
+          <li><b>Every payment carries a receipt.</b> Account, allowance and period, on chain. Both sides export their history as CSV.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>4</span></div>
+</section>
+
+<!-- 5 -->
+<section id="s5">
+  <div class="eyebrow"><i></i> What it is for</div>
+  <h1>Three payments <em>wallets could not make.</em></h1>
+  <div class="body">
+    <div class="cols c3">
+      <div class="card">
+        <span class="dot" style="background:var(--blue)"></span>
+        <h3 style="margin-top:14px">Subscriptions</h3>
+        <p>A tool, an API or a publication charges once per period without asking you to sign again. First customers: digital services that already sell in crypto and cannot use a card processor.</p>
+        <div class="big amt" style="font-size:30px; margin-top:18px">10 tUSD<small>/ 30 days</small></div>
+      </div>
+      <div class="card">
+        <span class="dot" style="background:var(--amber)"></span>
+        <h3 style="margin-top:14px">Pay per use, with a cap</h3>
+        <p>A provider bills each request against a budget. An AI agent does not get a wallet of its own to drain: it spends from yours, up to the cap, only by paying that provider. When it needs more, it asks and you approve.</p>
+        <div class="big amt" style="font-size:30px; margin-top:18px">50 tUSD<small>/ 7 days</small></div>
+      </div>
+      <div class="card">
+        <span class="dot" style="background:var(--teal)"></span>
+        <h3 style="margin-top:14px">Team and DAO budgets</h3>
+        <p>A treasury lets a contributor or a studio draw a fixed amount a month. The owner of an account can be a script, so a multisig sets the budget once instead of signing every invoice.</p>
+        <div class="big amt" style="font-size:30px; margin-top:18px">500 tUSD<small>/ 30 days</small></div>
+      </div>
+    </div>
+    <p class="cap" style="margin-top:22px; font-size:15px">Pay-per-request standards such as x402 cover the push side: the client pays each call. Allowance is the other half: the recurring, capped payment where the merchant charges without a signature each time.</p>
+  </div>
+  <div class="foot"><span>Allowance</span><span>5</span></div>
+</section>
+
+<!-- 6 -->
+<section id="s6">
+  <div class="eyebrow"><i></i> How it is enforced</div>
+  <h1>The chain says no, <em>not the merchant.</em></h1>
+  <div class="body">
+    <div class="cols c2">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <h3><span class="mono" style="color:var(--teal)">account</span> · the smart wallet</h3>
+          <p>A fork of IOG's contracts-library smart wallet with no parameters: one script for everyone, stored on chain once and used by reference. Every account is a UTxO at one address.</p>
+        </div>
+        <div class="card">
+          <h3><span class="mono" style="color:var(--teal)">allowances</span> · the rule</h3>
+          <p>The table of who may take what. Registered once per network. A new account or a new merchant deploys nothing.</p>
+        </div>
+        <p class="cap" style="margin-top:18px"><span class="amt">163</span> on-chain tests. An end-to-end test on a local devnet builds <span class="amt">25</span> attacks as real transactions and checks that each one is refused.</p>
+      </div>
+      <div>
+        <p class="cap" style="margin:0 0 14px; color:var(--g2)">A charge is valid only if all of this holds:</p>
+        <ul class="checks">
+          <li><b>The row's spender signs it</b>: a key, or the merchant's current charging keys.</li>
+          <li><b>It falls in one period</b>, counted from the day the allowance started.</li>
+          <li><b>The period's total stays within the limit.</b> A missed period is gone; it never adds up.</li>
+          <li><b>Only that token leaves.</b> Not one lovelace more.</li>
+          <li><b>It reaches the row's recipient</b>, with a receipt.</li>
+          <li><b>Nothing else changes</b>: no other row, not the owner, not the rules.</li>
+        </ul>
+        <p class="cap" style="margin-top:18px">The web app lets anyone run four of these attacks against a live account and watch the rule refuse them before anything is signed.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>6</span></div>
+</section>
+
+<!-- 7 -->
+<section id="s7">
+  <div class="eyebrow"><i></i> What is running</div>
+  <h1>Live on preprod, <em>charging every five minutes.</em></h1>
+  <div class="body">
+    <div class="cols" style="grid-template-columns: 1.25fr 1fr; align-items: start;">
+      <div class="shot"><img src="img/merchant.png" alt="The merchant dashboard of the web app" /></div>
+      <div>
+        <p class="cap" style="margin:0 0 12px; color:var(--g2)">A walk through it in 90 seconds:</p>
+        <ul class="checks">
+          <li><b>My wallet</b>: a real account, three allowances, its history. No wallet needed to look.</li>
+          <li><b>Merchants</b>: the collector's countdown reaches zero and the charge lands by itself.</li>
+          <li><b>Try to overcharge</b>: a real over-limit charge is built and the rule refuses it.</li>
+          <li><b>AI agents</b>: three payments inside a weekly budget; the fourth is refused; the agent asks its owner for more.</li>
+          <li><b>Sandbox</b>: subscribe, get charged, approve a request, cancel. No wallet, no test tokens.</li>
+        </ul>
+        <p class="cap" style="margin-top:16px">Also built: a TypeScript SDK that runs in the browser and in Node, a command line, a collector that serves every merchant listing its key, and an on-chain directory of merchants.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>7</span></div>
+</section>
+
+<!-- 8 -->
+<section id="s8">
+  <div class="eyebrow"><i></i> What it costs</div>
+  <h1>A charge costs <b>0.42 ADA</b>, <em>whatever the amount.</em></h1>
+  <div class="body">
+    <table>
+      <thead><tr><th>Payment</th><th>Card (2.9% + $0.30)</th><th class="hl">Allowance: network fee</th><th class="hl">with a hosted collector (+0.5%)</th></tr></thead>
+      <tbody>
+        <tr><td>$10 a month</td><td>$0.59 · 5.9%</td><td class="hl"><span class="amt">$0.08</span> · 0.8%</td><td class="hl"><span class="amt">$0.13</span> · 1.3%</td></tr>
+        <tr><td>$50 a month</td><td>$1.75 · 3.5%</td><td class="hl"><span class="amt">$0.08</span> · 0.2%</td><td class="hl"><span class="amt">$0.33</span> · 0.7%</td></tr>
+        <tr><td>$500 a month</td><td>$14.80 · 3.0%</td><td class="hl"><span class="amt">$0.08</span> · 0.02%</td><td class="hl"><span class="amt">$2.58</span> · 0.5%</td></tr>
+      </tbody>
+    </table>
+    <div class="cols c3" style="margin-top:26px">
+      <div class="card"><h3>Measured, not estimated</h3><p>0.41 to 0.44 ADA per charge on preprod. Both scripts are used by reference, so the fee does not grow with the number of accounts.</p></div>
+      <div class="card"><h3>Nothing is locked per subscription</h3><p>An account sets aside about 2.5 ADA, returned on close. Adding a second or a tenth allowance adds no deposit.</p></div>
+      <div class="card"><h3>Where it does not fit</h3><p>Payments of cents. A metered allowance bills them together: once per period, or when what is owed justifies the fee.</p></div>
+    </div>
+    <div class="src">Dollar figures assume ADA at about $0.20, its level in the second half of 2026. The card rate is a typical published rate for online payments.</div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>8</span></div>
+</section>
+
+<!-- 9 -->
+<section id="s9">
+  <div class="eyebrow"><i></i> Business model</div>
+  <h1>The contracts are free. <em>The business is running the collector.</em></h1>
+  <div class="body">
+    <div class="cols c2">
+      <div>
+        <p class="lead" style="margin-top:0; font-size:18px">Scripts never run by themselves: someone has to submit every charge, keep a funded hot key online, retry and reconcile. Merchants would rather not.</p>
+        <ul class="checks" style="margin-top:22px">
+          <li><b>A merchant adds the service's key</b> to its charging keys. One transaction, undone the same way.</li>
+          <li><b>The service submits the charges</b> and advances the network fees.</li>
+          <li><b>It never holds the merchant's money.</b> Every charge can only pay the merchant's own address.</li>
+          <li><b>It bills 0.5% of what it collects through an allowance</b> the merchant grants it, metered and capped per month. The service is paid the way its customers are.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="card">
+          <h3>A shop with 1,000 subscribers at $10</h3>
+          <div class="row" style="padding:12px 0"><span>Collected per month</span><span class="amt">$10,000</span></div>
+          <div class="row" style="padding:12px 0"><span>Network fees (1,000 charges)</span><span>about $84</span></div>
+          <div class="row" style="padding:12px 0"><span>Hosted collector, 0.5%</span><span>$50</span></div>
+          <div class="row" style="padding:12px 0"><span>Total cost to the shop</span><span class="amt">1.3%</span></div>
+          <div class="row" style="padding:12px 0"><span class="dim" style="color:var(--g2)">The same on cards</span><span style="color:var(--g2)">$590 · 5.9%</span></div>
+        </div>
+        <p class="cap"><span class="tag live">built</span>&nbsp; a collector that serves every merchant listing its key; metered, capped allowances.<br /><span class="tag next" style="display:inline-block; margin-top:8px">next</span>&nbsp; operating the service; a fee the chain enforces, settled on accumulated volume.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>9</span></div>
+</section>
+
+<!-- 10 -->
+<section id="s10">
+  <div class="eyebrow"><i></i> Common questions</div>
+  <h1>Four things <em>worth asking.</em></h1>
+  <div class="body">
+    <div class="cols c2" style="gap:18px">
+      <div class="card"><div class="q">Why would a merchant pay to charge?</div><div class="a">Because the alternative costs more. A charge is 0.42 ADA, about eight cents, against 59 cents on a card for a $10 plan. It used to be twice that; sharing one contract and referencing its scripts halved it.</div></div>
+      <div class="card"><div class="q">How does the project earn if no fee is enforced?</div><div class="a">By doing work merchants pay for: running their collector. The fee is billed through an allowance, so it is capped and revocable like any other. A protocol fee enforced on chain is on the roadmap, not in this version.</div></div>
+      <div class="card"><div class="q">What if a merchant's key is stolen?</div><div class="a">The key that charges is a hot key with one power: charge within each allowance, to the merchant's fixed payout address. A thief cannot redirect a cent. The merchant replaces it with two transactions and no subscriber signs anything.</div></div>
+      <div class="card"><div class="q">Does every subscription need its own wallet?</div><div class="a">No. One account holds up to 16 allowances, to different merchants and agents, over one balance. That is the difference between a demo and something a person would keep using.</div></div>
+    </div>
+    <p class="cap" style="margin-top:18px; font-size:15px">And when the indexer fails? The app keeps the last state it read, its proxy serves the last good answer, and a second source takes over when configured. It becomes read-only, not blank.</p>
+  </div>
+  <div class="foot"><span>Allowance</span><span>10</span></div>
+</section>
+
+<!-- 11 -->
+<section id="s11">
+  <div class="eyebrow"><i></i> Where it stands</div>
+  <h1>Built in four days. <em>Honest about what is missing.</em></h1>
+  <div class="body">
+    <div class="cols c2">
+      <div class="card">
+        <h3><span class="tag live">done</span></h3>
+        <ul class="checks" style="margin-top:16px">
+          <li>Two validators deployed on preprod, with their specification and threat model.</li>
+          <li>SDK, command line, collector and an unattended demo.</li>
+          <li>A web app that works with a wallet, without one, and in a sandbox.</li>
+          <li>Receipts and CSV export for both sides of a payment.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag next">next</span></h3>
+        <ul class="checks" style="margin-top:16px">
+          <li>An audit. The code and the library it builds on are pre-release.</li>
+          <li>Mainnet with a real stablecoin: any token works, USDCx first.</li>
+          <li>Several accounts per transaction, so a collector's cost drops with volume.</li>
+          <li>A first merchant: a digital service already selling in crypto.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="lead" style="margin-top:30px">Recurring payments are demand for the dollars Cardano already has, and it does not depend on speculation.</p>
+  </div>
+  <div class="foot"><span>allowance-cardano.pages.dev · github.com/ivokoby/allowance</span><span>11</span></div>
+</section>
+
+</body>
+</html>
