@@ -1,7 +1,7 @@
 use aiken/interval.{Interval}
 use allowance/token_period_limit_logic.{
-  TokenPeriodState, initial_state_valid, params_valid, period_end,
-  validate_withdraw,
+  TokenPeriodState, anchor_recent, initial_state_valid, max_anchor_lag,
+  params_valid, period_end, validate_withdraw,
 }
 use cardano/address.{Script, from_script}
 use cardano/assets.{Assets}
@@ -349,4 +349,31 @@ test decoy_output_without_nft_counts_as_outflow() fail {
 test token_inflow_in_spend_rejected() fail {
   // A negative outflow must not lower the amount charged in the period.
   charge(11_000, 900, 1_000, state(11_500, 100), state(11_500, 0))
+}
+
+// ------------------------------------------- anchor freshness (registration)
+
+test anchor_recent_at_the_limit_accepted() {
+  // The subscription expires exactly 10 minutes after its start.
+  anchor_recent(interval.between(anchor, anchor + max_anchor_lag), anchor)
+}
+
+test anchor_recent_future_anchor_accepted() {
+  // A start in the future (a free trial) is fine.
+  anchor_recent(interval.between(0, 1_000), anchor)
+}
+
+test anchor_recent_backdated_rejected() {
+  // The transaction may still be valid 1 ms past the allowed lag.
+  !anchor_recent(interval.between(anchor, anchor + max_anchor_lag + 1), anchor)
+}
+
+test anchor_recent_without_upper_bound_rejected() {
+  !anchor_recent(interval.after(anchor), anchor)
+}
+
+test anchor_recent_far_past_anchor_rejected() {
+  // An anchor one day before the transaction would allow two charges in a row.
+  let now = anchor + 86_400_000
+  !anchor_recent(interval.between(now, now + 60_000), anchor)
 }

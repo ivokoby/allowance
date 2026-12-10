@@ -16,13 +16,17 @@
 ////    `anchor + (n - 1) * interval`.
 //// 4. It rejects spends whose validity starts before `anchor`, and spends that
 ////    move the token into the wallet (negative outflow).
+//// 5. On registration it requires `anchor` to be recent: the registering
+////    transaction must expire at most `max_anchor_lag` ms after `anchor`. A
+////    dishonest front end therefore cannot backdate a subscription to allow
+////    two charges in a row. A future `anchor` (a free trial) is allowed.
 ////
 //// Like the original, it keeps mutable state `{ period, acc_spend }` in the
 //// wallet datum's `spenders` map and checks the input -> output transition.
 
 use aiken/collection/list
 use aiken/crypto.{ScriptHash}
-use aiken/interval.{Finite}
+use aiken/interval.{Finite, Interval}
 use cardano/address.{Credential}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{Transaction}
@@ -54,6 +58,21 @@ pub fn params_valid(interval: Int, max_spend: Int, anchor: Int) -> Bool {
     interval > 0,
     max_spend >= 0,
     anchor >= 0,
+  }
+}
+
+/// How far `anchor` may lie in the past when the rule is registered, in ms
+/// (10 minutes). Enough to build, sign and submit the subscription.
+pub const max_anchor_lag = 600_000
+
+/// The subscription start is recent: the registering transaction has a finite
+/// upper validity bound no later than `anchor + max_anchor_lag`. The ledger
+/// only accepts a transaction before its upper bound, so at registration time
+/// `anchor` is at most `max_anchor_lag` ms in the past.
+pub fn anchor_recent(validity_range: Interval, anchor: Int) -> Bool {
+  when validity_range.upper_bound.bound_type is {
+    Finite(upper) -> upper <= anchor + max_anchor_lag
+    _ -> False
   }
 }
 

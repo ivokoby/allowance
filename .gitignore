@@ -31,3 +31,4 @@ blueprint/plutus.json
 # Devnet logs
 devnet/logs/
 devnet/.yaci-devnet.log
+devnet/yaci-cli.history

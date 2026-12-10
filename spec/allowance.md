@@ -16,8 +16,13 @@ every payout) encode the plan:
 - **`token_period_limit`** (ours): at most `max_spend` units of one token per
   `interval`, with periods counted from the subscription start, and nothing
   else (no lovelace, no other token) may leave the wallet.
-- **`full_recipient_allow_list`** (contracts-library): payouts may only go to
-  the merchant's address (and, later, the protocol fee address).
+- **`full_recipient_allow_list`** (contracts-library): every output that
+  leaves the wallet on a charge must go to the merchant's address.
+
+and whose `depositors` (scripts that must approve every top-up) hold one rule:
+
+- **`asset_deposit_allow_list`** (contracts-library): only the payment token
+  (and ADA) may be deposited, so nobody can stuff the wallet with junk tokens.
 
 Nobody but the subscriber can close the wallet, and nobody, the merchant
 included, can move more than the plan allows.
@@ -70,11 +75,17 @@ which the smart wallet requires on every `Spend`.
 last charged period (`0` = never charged) and `acc_spend` is what was paid out
 in it.
 
-**`publish`**: registering the stake credential requires valid parameters
-(`interval > 0`, `max_spend ≥ 0`, `anchor ≥ 0`) and the initial state
-`{ period: 0, acc_spend: 0 }` in the new wallet datum. Unregistering is only
-accepted when the script leaves the wallet (contracts-library's
-`reference_publish`).
+**`publish`**: registering the stake credential requires
+
+- valid parameters (`interval > 0`, `max_spend ≥ 0`, `anchor ≥ 0`);
+- a **recent anchor**: the registering transaction has a finite upper validity
+  bound `upper ≤ anchor + 600 000` (10 minutes). The ledger only accepts a
+  transaction before its upper bound, so the subscription cannot start more
+  than 10 minutes in the past. A future `anchor` is allowed (a free trial);
+- the initial state `{ period: 0, acc_spend: 0 }` in the new wallet datum.
+
+Unregistering is only accepted when the script leaves the wallet
+(contracts-library's `reference_publish`).
 
 **`withdraw`** (each charge). With `lower`/`upper` the validity bounds and
 `outflow` the wallet's net outflow (inputs minus outputs over the NFT-bearing
@@ -93,8 +104,22 @@ wallet UTxOs):
 ### Smart wallet and Settings (contracts-library, unchanged)
 
 Used as shipped: the wallet spending validator and its NFT minting policy, the
-Settings protocol that holds each merchant's `WalletConfig`, and
-`full_recipient_allow_list`. See the contracts-library specification.
+Settings protocol that holds each merchant's `WalletConfig`,
+`full_recipient_allow_list` and `asset_deposit_allow_list`. See the
+contracts-library specification.
+
+Two properties of these scripts shape the transactions:
+
+- `full_recipient_allow_list` checks **every** output that does not go back to
+  the wallet, not only the payout. The merchant's change output is one of
+  them, so the merchant signs, pays the fee and receives the payout with **one
+  address**: the one in the allow list.
+- On a `Spend` the core wallet does not let the wallet's lovelace grow, and our
+  rule does not let it shrink. The wallet datum grows by a few bytes on the
+  first charge (the state goes from `{0, 0}` to real numbers), which raises its
+  min-UTxO. A wallet created with the bare minimum would therefore fail its
+  first charge; wallets are created with a fixed **3 ADA**, refunded on
+  `Close`.
 
 ## Transactions
 
@@ -139,6 +164,9 @@ Settings protocol that holds each merchant's `WalletConfig`, and
 | Collect several missed periods at once | I6, rule step 5 | `missed_periods_cannot_be_collected_at_once` |
 | Validity range across a period end, unbounded, or backdated | rule steps 1–3 | `validity_range_crossing_period_end_rejected`, `unbounded_validity_range_rejected`, `backdated_charge_rejected` |
 | Charge before the subscription starts | rule step 1 | `charge_before_anchor_rejected` |
+| Backdate the subscription start to charge twice in a row | `publish`: recent anchor | `publish_register_with_backdated_anchor_rejected`, `publish_register_past_the_anchor_limit_rejected`, `publish_register_without_upper_bound_rejected`, `anchor_recent_*` |
+| Unregister the rule out of band to block charges | `publish`: only when leaving | `publish_unregister_while_still_listed_rejected` |
+| Fill the wallet with junk tokens until a charge no longer fits in a transaction | `asset_deposit_allow_list` | end-to-end tests |
 | Double charge around a calendar boundary | anchored periods | `grid_boundary_does_not_reset_the_budget` |
 | Take ADA or other tokens | I3, rule step 6 | `lovelace_outflow_rejected`, `other_token_outflow_rejected` |
 | Forge or drop the state | rule step 7 | `understated_spend_in_new_state_rejected`, `wrong_period_in_new_state_rejected`, `missing_state_in_output_rejected` |
@@ -146,7 +174,10 @@ Settings protocol that holds each merchant's `WalletConfig`, and
 | Pay someone else | I4, `full_recipient_allow_list` | library tests; end-to-end tests |
 | Merchant Settings with an invalid threshold | charges fail (funds stay safe) | documented, not a loss of funds |
 
-Unit tests live in `on-chain/lib/allowance/token_period_limit_logic.test.ak`.
+Unit tests of the rule live in
+`on-chain/lib/allowance/token_period_limit_logic.test.ak`; tests that run the
+validator's `publish` and `withdraw` handlers with their parameters applied
+live in `on-chain/validators/token_period_limit.ak`.
 
 ## Known limits
 
