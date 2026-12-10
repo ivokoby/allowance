@@ -1,7 +1,7 @@
 {
   "name": "allowance-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for allowance — importable as a library",
+  "description": "Allowance SDK: build, verify and read non-custodial subscriptions on contracts-library smart wallets (browser and Node)",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

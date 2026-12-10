@@ -1,11 +1,10 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point: the Allowance SDK, with no Node-only dependencies, so the
+// same code builds transactions in a browser (signed with a CIP-30 wallet) and
+// in Node (the CLI and the collector, signed with a mnemonic):
 //
-//   import { GiftCardContract, ProtocolSettings } from "allowance-off-chain";
+//   import { subscribe, charge, verifySubscription } from "allowance-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "allowance-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
-export * from "./settings.js";
+// Node-only helpers (environment, files, the CLI's wallet) live behind the
+// "allowance-off-chain/node" subpath so they never reach a browser bundle.
+export * from "./allowance/index.js";
+export * from "./deployment.js";
