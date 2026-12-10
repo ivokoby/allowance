@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { Plus, ShieldAlert, Zap } from 'lucide-vue-next'
 import { allowance, type Subscription } from '@/services'
 import { availableNow, periodEnd } from '@/lib/period'
-import { formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
+import { chainMessage, formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 
 const route = useRoute()
@@ -45,7 +45,20 @@ async function charge(s: Subscription, amount: bigint) {
     const c = await allowance.charge(s.id, amount)
     say(true, `Charged ${formatUnits(c.amount)} tUSD · tx ${shortHash(c.txHash)}`)
   } catch (e) {
-    say(false, `Rejected: ${e instanceof Error ? e.message : 'unknown error'}`)
+    say(false, `Not charged: ${chainMessage(e)}`)
+  } finally {
+    busy[s.id] = false
+  }
+}
+
+/** Ask for twice the price: the transaction is built, the on-chain rule refuses it. */
+async function overcharge(s: Subscription, amount: bigint) {
+  busy[s.id] = true
+  try {
+    await allowance.charge(s.id, amount)
+    say(false, 'The chain accepted an overcharge. This should never happen.')
+  } catch (e) {
+    say(true, `Refused by the chain: asked for ${formatUnits(amount)} tUSD, over the limit. ${chainMessage(e)}`)
   } finally {
     busy[s.id] = false
   }
@@ -60,11 +73,12 @@ async function chargeAll() {
   <div class="wrap page">
     <div class="page-head">
       <div>
-        <p class="label"><i class="sq" style="background: var(--c-merchant)" />Merchant</p>
+        <p class="label"><i class="sq" style="background: var(--c-merchant)" />Merchant dashboard</p>
         <h1 class="h-lg"><span class="it">{{ merchant.name }}</span></h1>
-        <p v-if="allowance.mode === 'chain'" class="c-dim who">{{ mine ? 'Your shop: charges are signed by the connected wallet.' : 'Anyone can watch. Only this merchant’s wallet can charge.' }}</p>
+        <p v-if="allowance.mode === 'chain'" class="c-dim who">{{ mine ? 'Your shop. Charges are signed by the connected wallet.' : 'What a shop sees: its subscribers and what it may charge now. You are viewing as a visitor; only this shop’s wallet can charge.' }}</p>
       </div>
       <div class="actions">
+        <span class="label shops">Shops</span>
         <RouterLink v-for="m in merchants" :key="m.id" :to="`/merchant/${m.id}`" class="btn btn--ghost btn--sm" :class="{ on: m.id === merchant.id }">
           <i class="sq" :style="{ background: m.color }" />{{ m.name }}
         </RouterLink>
@@ -90,7 +104,10 @@ async function chargeAll() {
         <RouterLink :to="`/subscribe/${allowance.plans().find((p) => p.merchantId === merchant.id)?.id ?? ''}`" class="btn btn--line btn--sm">Subscribe with a test wallet</RouterLink>
       </div>
 
-      <table v-else class="table">
+      <p v-if="rows.length" class="c-dim explain">
+        <b>Charge</b> takes what is due this period. <b>Try to overcharge</b> asks for twice the price to show the on-chain rule refusing it; nothing is signed, so anyone can try it.
+      </p>
+      <table v-if="rows.length" class="table">
         <thead>
           <tr><th>Wallet</th><th>Plan</th><th class="num">Balance</th><th class="num">Due now</th><th>Next period</th><th /></tr>
         </thead>
@@ -103,8 +120,8 @@ async function chargeAll() {
             <td class="c-dim">{{ formatIn(r.nextIn) }}</td>
             <td class="num acts">
               <button class="btn btn--line btn--sm" :disabled="busy[r.s.id] || r.chargeable === 0n" @click="charge(r.s, r.chargeable)">Charge</button>
-              <button class="btn btn--ghost btn--sm" :disabled="busy[r.s.id]" title="Try to take twice the price — the rule must reject it" @click="charge(r.s, r.plan.price * 2n)">
-                <ShieldAlert :stroke-width="1.5" /> Try 2×
+              <button class="btn btn--ghost btn--sm" :disabled="busy[r.s.id]" title="Builds a charge of twice the price and asks the chain to check it. Nothing is signed." @click="overcharge(r.s, r.plan.price * 2n)">
+                <ShieldAlert :stroke-width="1.5" /> Try to overcharge
               </button>
             </td>
           </tr>
@@ -128,7 +145,10 @@ async function chargeAll() {
 <style scoped>
 .actions { flex-wrap: wrap; }
 .actions .on { color: var(--fg); background: var(--active); }
-.who { margin-top: 6px; font-size: 12px; }
+.who { margin-top: 6px; font-size: 12px; max-width: 620px; }
+.shops { margin-right: 4px; }
+.explain { font-size: 12px; margin-bottom: 14px; max-width: 760px; }
+.explain b { color: var(--g1); font-weight: 500; }
 .acts { display: flex; gap: 4px; justify-content: flex-end; }
 .log { display: grid; gap: 8px; }
 .log li { display: flex; align-items: center; gap: 10px; }

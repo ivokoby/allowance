@@ -5,7 +5,7 @@ import { Bot, ShieldAlert } from 'lucide-vue-next'
 import { allowance } from '@/services'
 import PeriodMeter from '@/components/PeriodMeter.vue'
 import { availableNow, periodEnd, spentThisPeriod } from '@/lib/period'
-import { formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
+import { chainMessage, formatIn, formatInterval, formatUnits, shortHash } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import { network } from '@/config'
 
@@ -42,7 +42,7 @@ async function overspend() {
     await allowance.charge(b.s.id, ask)
     result.value = { ok: false, text: 'The chain accepted a charge over the budget. This should never happen.' }
   } catch (e) {
-    result.value = { ok: true, text: `Asked for ${formatUnits(ask)} tUSD with ${formatUnits(b.left)} left. ${e instanceof Error ? e.message.split('. withdrawal')[0] + '.' : ''}` }
+    result.value = { ok: true, text: `Asked for ${formatUnits(ask)} tUSD with ${formatUnits(b.left)} left. ${chainMessage(e)}` }
   } finally {
     busy.value = false
   }
@@ -55,6 +55,7 @@ async function overspend() {
       <div>
         <p class="label"><i class="sq" style="background: var(--c-queue)" />AI agents</p>
         <h1 class="h-lg">A budget your agent <span class="it">cannot exceed</span></h1>
+        <p class="c-dim lead">For the owner of an AI agent: how much it spent this week, on what, and how much is left. Live from the chain.</p>
       </div>
     </div>
 
@@ -70,7 +71,24 @@ async function overspend() {
           <li><span class="tagline"><i class="sq" style="background: var(--c-merchant)" />Provider</span><span class="c-muted">bills each task, only to its own address</span></li>
           <li><span class="tagline"><i class="sq" style="background: var(--c-rule)" />Chain</span><span class="c-muted"><code>token_period_limit</code> refuses anything over the cap</span></li>
         </ol>
-        <p class="note">Run it yourself: <code>just agent-demo</code> makes an agent work through four tasks on preprod until the chain stops it.</p>
+        <div>
+          <p class="label">Where it fits</p>
+          <ul class="uses">
+            <li><span>Research agent paying search and model APIs per call</span><span class="c-dim">50 / week</span></li>
+            <li><span>Support bot sending SMS or WhatsApp messages</span><span class="c-dim">200 / month</span></li>
+            <li><span>Shopping agent restocking office supplies</span><span class="c-dim">300 / month</span></li>
+            <li><span>Marketing agent buying ads</span><span class="c-dim">100 / day</span></li>
+            <li><span>Agent renting GPUs when a job needs them</span><span class="c-dim">500 / week</span></li>
+          </ul>
+        </div>
+        <p class="c-dim">
+          Why a cap: an agent can loop, be tricked by a malicious page, or leak its key. With an open wallet any of these drains it; here the worst case is one
+          period’s cap with one provider, and the owner can cancel at once.
+        </p>
+        <div class="cta">
+          <RouterLink v-if="agentPlans[0]" :to="`/subscribe/${agentPlans[0].id}`" class="btn btn--line btn--sm">Give an agent a budget</RouterLink>
+          <span class="c-dim small">or run <code>just agent-demo</code>: an agent works through four tasks on preprod until the chain stops it.</span>
+        </div>
       </section>
 
       <section class="live">
@@ -123,10 +141,15 @@ async function overspend() {
 </template>
 
 <style scoped>
+.lead { margin-top: 10px; max-width: 620px; line-height: 1.6; }
 .grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 64px; align-items: start; }
 .story { display: grid; gap: 24px; }
 .how li { display: grid; grid-template-columns: 120px 1fr; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .how li:first-child { border-top: 1px solid var(--line); }
+.uses { display: grid; margin-top: 10px; border-top: 1px solid var(--line); }
+.uses li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.cta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.small { font-size: 12px; }
 .live { display: grid; gap: 24px; padding-left: 40px; border-left: 1px solid var(--line); }
 .head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .big { display: flex; align-items: baseline; gap: 12px; }

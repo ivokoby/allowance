@@ -61,6 +61,7 @@ async function subscribe() {
   <div class="wrap page">
     <div class="page-head">
       <div>
+        <RouterLink to="/plans" class="back c-dim">← All plans</RouterLink>
         <p class="label"><i class="sq" :style="{ background: merchant.color }" />{{ merchant.name }}</p>
         <h1 class="h-lg">Subscribe to <span class="it">{{ plan.title }}</span></h1>
       </div>
@@ -142,6 +143,8 @@ async function subscribe() {
 
 <style scoped>
 .actions .on { color: var(--fg); background: var(--active); }
+.back { display: inline-block; margin-bottom: 14px; font-size: 12px; }
+.back:hover { color: var(--fg); }
 .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 64px; align-items: start; }
 .summary { display: grid; gap: 28px; }
 .price { display: flex; align-items: baseline; gap: 12px; }

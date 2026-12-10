@@ -8,12 +8,13 @@ import { network } from '@/config'
 
 const route = useRoute()
 const nav = [
-  { to: '/subscriptions', label: 'My subscriptions', color: 'var(--c-sub)' },
-  { to: '/merchant', label: 'Merchant', color: 'var(--c-merchant)' },
-  { to: '/agent', label: 'AI agents', color: 'var(--c-queue)' },
-  { to: '/transparency', label: 'Transparency', color: 'var(--c-rule)' },
+  { to: '/plans', label: 'Plans', color: 'var(--c-sub)', also: ['/subscribe'] },
+  { to: '/subscriptions', label: 'My subscriptions', color: 'var(--c-sub)', also: [] },
+  { to: '/merchant', label: 'For merchants', color: 'var(--c-merchant)', also: [] },
+  { to: '/agent', label: 'AI agents', color: 'var(--c-queue)', also: [] },
+  { to: '/security', label: 'How it’s secured', color: 'var(--c-rule)', also: [] },
 ]
-const isOn = (to: string) => route.path.startsWith(to)
+const isOn = (n: { to: string; also: string[] }) => [n.to, ...n.also].some((p) => route.path.startsWith(p))
 const home = computed(() => route.name === 'home')
 </script>
 
@@ -22,7 +23,7 @@ const home = computed(() => route.name === 'home')
     <div class="wrap nav__in">
       <RouterLink to="/" aria-label="Allowance, home"><BrandMark :px="5" /></RouterLink>
       <nav class="nav__links" aria-label="Main">
-        <RouterLink v-for="n in nav" :key="n.to" :to="n.to" class="nav__link" :class="{ on: isOn(n.to) }" :style="{ '--accent': n.color }">
+        <RouterLink v-for="n in nav" :key="n.to" :to="n.to" class="nav__link" :class="{ on: isOn(n) }" :style="{ '--accent': n.color }">
           {{ n.label }}
         </RouterLink>
       </nav>
@@ -48,7 +49,7 @@ const home = computed(() => route.name === 'home')
     <div class="wrap foot__in">
       <BrandMark :px="3" />
       <span class="c-dim">Non-custodial recurring payments on Cardano · built on contracts-library</span>
-      <RouterLink to="/transparency" class="c-dim">How it works on-chain</RouterLink>
+      <RouterLink to="/security" class="c-dim">How it’s secured</RouterLink>
     </div>
   </footer>
 </template>

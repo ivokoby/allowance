@@ -8,6 +8,10 @@ import { ada, formatDate, formatIn, formatInterval, formatUnits, shortHash } fro
 import { useNow } from '@/lib/useNow'
 import { explorerAddress } from '@/config'
 import PeriodMeter from '@/components/PeriodMeter.vue'
+import WalletButton from '@/components/WalletButton.vue'
+import { useWallet } from '@/wallet/useWallet'
+
+const wallet = useWallet()
 
 const now = useNow()
 const subs = computed(() => allowance.mine())
@@ -88,9 +92,10 @@ async function cancel(s: Subscription) {
       <div>
         <p class="label"><i class="sq" style="background: var(--c-sub)" />Subscriber</p>
         <h1 class="h-lg">My <span class="it">subscriptions</span></h1>
+        <p class="c-dim lead">Every permission you gave: who may charge, how much per period, what they took. Top up or cancel any time; cancelling returns everything.</p>
       </div>
       <div class="actions">
-        <RouterLink to="/subscribe" class="btn btn--solid btn--sm"><Plus :stroke-width="1.5" /> New subscription</RouterLink>
+        <RouterLink to="/plans" class="btn btn--solid btn--sm"><Plus :stroke-width="1.5" /> New subscription</RouterLink>
       </div>
     </div>
 
@@ -101,9 +106,14 @@ async function cancel(s: Subscription) {
       <div class="stat"><span class="label">Refundable deposits</span><div class="stat__num">{{ ada(totals.locked) }}<small>tADA</small></div><div class="stat__aside">returned when you cancel</div></div>
     </div>
 
-    <div v-if="!subs.length" class="empty">
-      <p>No subscriptions yet.</p>
-      <RouterLink to="/subscribe" class="btn btn--line">Browse plans <ArrowRight :stroke-width="1.5" /></RouterLink>
+    <div v-if="allowance.mode === 'chain' && !wallet.connected.value" class="empty">
+      <p>Connect your wallet to see the permissions you gave and what each merchant charged.</p>
+      <WalletButton />
+      <RouterLink to="/plans" class="btn btn--ghost btn--sm">Or browse plans <ArrowRight :stroke-width="1.5" /></RouterLink>
+    </div>
+    <div v-else-if="!subs.length" class="empty">
+      <p>No subscriptions from this wallet yet.</p>
+      <RouterLink to="/plans" class="btn btn--line">Browse plans <ArrowRight :stroke-width="1.5" /></RouterLink>
     </div>
 
     <ul class="subs">
@@ -185,6 +195,7 @@ async function cancel(s: Subscription) {
 </template>
 
 <style scoped>
+.lead { margin-top: 10px; max-width: 620px; line-height: 1.6; }
 .subs { margin-top: 8px; }
 .sub { display: grid; gap: 20px; padding: 28px 0; border-bottom: 1px solid var(--line); }
 .sub.off { opacity: .55; }

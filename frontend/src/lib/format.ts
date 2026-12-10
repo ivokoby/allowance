@@ -11,6 +11,12 @@ export function formatUnits(amount: bigint, decimals = 6, maxFraction = 2): stri
 
 export const ada = (lovelace: bigint) => formatUnits(lovelace, 6)
 
+/** An error's message, cut before the script evaluation details. */
+export function chainMessage(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e)
+  return m.split(/\. (?=withdrawal|spend|mint|publish)/)[0]!.replace(/\.?$/, '.')
+}
+
 export function shortHash(s: string, head = 10, tail = 6): string {
   return s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s
 }

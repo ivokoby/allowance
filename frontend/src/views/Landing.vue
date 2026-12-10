@@ -28,8 +28,8 @@ const steps = [
         Subscribe with stablecoins that stay in a wallet you own. The merchant can only charge the agreed price, once per period, and you cancel whenever you want.
       </p>
       <div class="hero__cta" v-reveal="850">
-        <RouterLink to="/subscribe/live-demo" class="btn btn--solid btn--lg">Try it <ArrowRight :stroke-width="1.5" /></RouterLink>
-        <RouterLink to="/merchant" class="btn btn--ghost btn--lg">For merchants</RouterLink>
+        <RouterLink to="/plans" class="btn btn--solid btn--lg">Browse plans <ArrowRight :stroke-width="1.5" /></RouterLink>
+        <RouterLink to="/merchant/new" class="btn btn--ghost btn--lg">Open your shop</RouterLink>
       </div>
     </div>
   </section>
@@ -53,6 +53,7 @@ const steps = [
     <div class="wrap">
       <p class="label"><ScrambleText text="Plans" :stagger="35" /></p>
       <h2 class="h-lg">Try one on <span class="muted">preprod.</span></h2>
+      <p class="c-dim plans-lead">Demo plans from Northwind Studio. <RouterLink to="/plans" class="more">See every shop and plan <ArrowRight :size="12" :stroke-width="1.5" /></RouterLink></p>
       <ul class="plans">
         <li v-for="p in plans" :key="p.id">
           <RouterLink :to="`/subscribe/${p.id}`" class="plan">
@@ -94,6 +95,9 @@ const steps = [
 .step + .step { padding-left: 28px; border-left: 1px solid var(--line); }
 .step__n { font-size: 11px; margin-bottom: 12px; }
 
+.plans-lead { margin: -32px 0 24px; }
+.more { display: inline-flex; align-items: center; gap: 4px; color: var(--g1); }
+.more:hover { color: var(--fg); }
 .plans { border-top: 1px solid var(--line); }
 .plan { display: grid; grid-template-columns: 200px 1fr auto 24px; align-items: center; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--line); transition: background-color 150ms var(--ease), padding 150ms var(--ease); }
 .plan:hover { background: var(--active); padding-left: 12px; padding-right: 12px; }
