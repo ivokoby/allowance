@@ -33,6 +33,18 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Frontend (Vue 3 + Vite) ---
+# Runs the web app on http://localhost:5173 (installs dependencies on first run).
+frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
+    @just -f frontend/Justfile dev
+
+build-frontend:
+    @just -f frontend/Justfile build
+
+test-frontend:
+    @just -f frontend/Justfile test
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

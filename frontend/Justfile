@@ -1,0 +1,22 @@
+# allowance — frontend (Vue 3 + Vite)
+# Standalone component: reads ../blueprint/plutus.json (optional) and ../.env.
+
+default:
+    @just --list
+
+# Install dependencies when missing
+install:
+    @test -d node_modules || npm ci
+
+# Start the dev server on http://localhost:5173
+dev: install
+    npm run dev -- --host
+
+build: install
+    npm run build
+
+test: install
+    npm test
+
+clean:
+    rm -rf dist
