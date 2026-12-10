@@ -332,11 +332,11 @@ export function createSandboxService(): AllowanceService & { reset(): void } {
       const allowed = left(row)
       const asked = attack === 'over' || attack === 'twice' ? allowed + row.maxSpend : allowed
       return {
-        refused: true,
+        refused: attack !== 'valid' || allowed === 0n,
         attack,
         asked,
         allowed,
-        message: 'Could not charge: the on-chain rules rejected it (simulated here; live mode runs the real contract).',
+        message: attack === 'valid' ? 'Inside the limit, to the right address, with the right key. It would be accepted (simulated here).' : 'Could not charge: the on-chain rules rejected it (simulated here; live mode runs the real contract).',
         ms: Math.round(performance.now() - t0),
         simulated: true,
       }

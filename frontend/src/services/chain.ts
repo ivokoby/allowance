@@ -515,7 +515,7 @@ export function createChainService(dep: Deployment): AllowanceService {
       const honest = allowed < balance ? allowed : balance
       // More than the limit, but never more than the wallet holds: only the rule may be what refuses it.
       const over = balance > allowed && balance < allowed + target.maxSpend ? balance : allowed + target.maxSpend
-      const amounts: Record<AttackKind, bigint> = { over, twice: over, elsewhere: honest, stranger: honest, ada: honest }
+      const amounts: Record<AttackKind, bigint> = { over, twice: over, elsewhere: honest, stranger: honest, ada: honest, valid: honest }
       const asked = amounts[attack]
       if (asked > balance) throw new Error('This wallet holds too little to try that. Pick another allowance.')
       if (asked <= 0n) throw new Error('This period is already charged in full. Try the overcharge, or wait for the next period.')
@@ -536,12 +536,13 @@ export function createChainService(dep: Deployment): AllowanceService {
         validFrom: window.validFrom,
         validUntil: window.validUntil,
         payTo: attack === 'elsewhere' ? lib.protocolOf(network.networkId).referenceAddress : undefined,
-        lovelaceTaken: attack === 'ada' ? 1_000_000n : undefined,
+        // Small enough to stay above the ledger's minimum for the output: only the rule may refuse it.
+        lovelaceTaken: attack === 'ada' ? 100_000n : undefined,
       })
       const verdict = (refused: boolean, message: string): Verdict => ({ refused, attack, asked, allowed, message, ms: Math.round(performance.now() - t0) })
       try {
         await lib.buildTx(ctx, 'charge', parts)
-        return verdict(false, 'The rule accepted it. This should never happen.')
+        return verdict(false, attack === 'valid' ? 'Inside the limit, to the right address, with the right key. It would be accepted; it was not signed or sent.' : 'The rule accepted it. This should never happen.')
       } catch (e) {
         const text = e instanceof Error ? e.message : String(e)
         if (!/on-chain rules rejected/i.test(text)) throw e

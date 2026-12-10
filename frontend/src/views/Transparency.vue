@@ -11,25 +11,31 @@ import { deployment } from '@/chain/deployment'
 import { explorerAddress, explorerPolicy, explorerTx, network, repoFile } from '@/config'
 import { allowance, mode, type AttackKind, type Verdict } from '@/services'
 import { formatInterval, formatUnits } from '@/lib/format'
+import { availableNow } from '@/lib/period'
 import ChainVerdict from '@/components/ChainVerdict.vue'
 
 const symbol = computed(() => allowance.token.symbol)
 
-/** The allowance the attacks are tried on: a subscription of the wallet on screen. */
+/**
+ * The allowance the attacks are tried on: one that still has something left
+ * this period, so that the only thing wrong with each attack is the attack.
+ * Long periods first: a period about to end leaves no time to build anything.
+ */
 const target = computed(() => {
-  const accounts = [allowance.account(), ...allowance.accounts()].filter((a) => !!a)
-  for (const a of accounts) {
-    const row = a.rows.find((r) => r.kind === 'subscription' && a.balance >= r.maxSpend * 2n) ?? a.rows.find((r) => a.balance >= r.maxSpend * 2n)
-    if (row) return row
-  }
-  return undefined
+  const now = Date.now()
+  const rows = [allowance.account(), ...allowance.accounts()]
+    .filter((a) => !!a)
+    .flatMap((a) => a.rows.map((row) => ({ row, balance: a.balance, left: availableNow({ anchor: row.anchor, interval: row.interval, maxSpend: row.maxSpend }, row.state, Math.max(now, row.anchor)) })))
+  const usable = rows.filter((r) => r.left > 0n && r.balance >= r.left).sort((x, y) => y.row.interval - x.row.interval)
+  return (usable[0] ?? rows[0])?.row
 })
 
 const attacks: { kind: AttackKind; title: string; body: string }[] = [
+  { kind: 'valid', title: 'First, a charge that follows the rules', body: 'The control: inside the limit, right address, right key.' },
   { kind: 'over', title: 'Charge more than the limit', body: 'Ask for the price plus what is left of this period.' },
   { kind: 'elsewhere', title: 'Send the money somewhere else', body: 'A valid amount, paid to an address the allowance does not name.' },
   { kind: 'stranger', title: 'Charge with the wrong key', body: 'A valid charge, signed by a key that is not allowed to charge.' },
-  { kind: 'ada', title: 'Take ADA with the payment', body: 'A valid charge that also removes 1 ADA from the wallet.' },
+  { kind: 'ada', title: 'Take ADA with the payment', body: 'A valid charge that also removes 0.1 ADA from the wallet.' },
 ]
 
 const verdict = ref<Verdict | null>(null)
@@ -43,7 +49,7 @@ async function run(kind: AttackKind) {
   error.value = ''
   try {
     verdict.value = await allowance.attempt(target.value.id, kind)
-    ran.value[kind] = verdict.value.refused
+    ran.value[kind] = kind === 'valid' ? !verdict.value.refused : verdict.value.refused
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'The transaction could not be built'
   } finally {
@@ -126,8 +132,8 @@ const sources = [
               <b>{{ a.title }}</b>
               <span class="c-dim">{{ a.body }}</span>
             </div>
-            <span v-if="ran[a.kind]" class="badge badge--warn">refused</span>
-            <button class="btn btn--line btn--sm" :disabled="!target || !!running" @click="run(a.kind)"><Play :stroke-width="1.5" /> {{ running === a.kind ? 'Running…' : 'Run this attack' }}</button>
+            <span v-if="ran[a.kind]" class="badge" :class="a.kind === 'valid' ? 'badge--live' : 'badge--warn'">{{ a.kind === 'valid' ? 'accepted' : 'refused' }}</span>
+            <button class="btn btn--line btn--sm" :disabled="!target || !!running" @click="run(a.kind)"><Play :stroke-width="1.5" /> {{ running === a.kind ? 'Running…' : a.kind === 'valid' ? 'Run it' : 'Run this attack' }}</button>
           </li>
         </ul>
       </div>

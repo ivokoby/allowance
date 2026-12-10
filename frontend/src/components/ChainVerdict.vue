@@ -20,6 +20,7 @@ const WHY: Record<AttackKind, string> = {
   elsewhere: 'It paid an address that is not the one this allowance names.',
   stranger: 'It was signed by a key that is not allowed to charge this allowance.',
   ada: 'It tried to take ADA out of the wallet along with the payment.',
+  valid: 'This period is already charged in full, so even the right key gets nothing more.',
 }
 
 const sym = computed(() => props.symbol ?? 'tUSD')

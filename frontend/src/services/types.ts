@@ -121,8 +121,8 @@ export interface CloseResult extends TxResult {
   lovelace: bigint
 }
 
-/** Things a spender could try that the on-chain rule refuses. */
-export type AttackKind = 'over' | 'twice' | 'elsewhere' | 'stranger' | 'ada'
+/** Things a spender could try that the on-chain rule refuses, and the one it accepts: a valid charge. */
+export type AttackKind = 'over' | 'twice' | 'elsewhere' | 'stranger' | 'ada' | 'valid'
 
 /** What the on-chain rule answered when a transaction was built and the contract run on it. */
 export interface Verdict {

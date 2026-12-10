@@ -6,7 +6,8 @@ import PixelIcon from '@/components/PixelIcon.vue'
 import { allowance, mode } from '@/services'
 import { formatInterval, formatUnits } from '@/lib/format'
 
-const mine = computed(() => new Set((allowance.account()?.rows ?? []).map((r) => r.planId)))
+// Reading the account also starts the first read of the chain (the shops' directory with it).
+const mine = computed(() => new Set((allowance.account()?.rows ?? []).filter(() => allowance.canSign()).map((r) => r.planId)))
 
 const shops = computed(() =>
   allowance
