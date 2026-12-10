@@ -21,7 +21,7 @@
   "plans": [
     {
       "id": "live",
-      "title": "Live demo \u00b7 every 5 minutes",
+      "title": "Live demo · every 5 minutes",
       "description": "A short period so a whole billing cycle fits in a demo.",
       "price": "1000000",
       "interval": 300000,
@@ -65,7 +65,11 @@
     "publishProfile": "e195963f02d711ad2caae7df7358a5cf55d7eecdabe3e5a2f7b293ea282a0529",
     "openAtlasShop": "1dd11499fb98cf36b0fd6e486d13120881cacb738e2eb5ac579d0d51ba5ed580",
     "subscribeAtlasLive": "20595d2c87e8519c5e004d21002c93d51c9fe20c54f53ab89005f70c2e0b498f",
-    "chargeAtlasLive": "9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36"
+    "chargeAtlasLive": "9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36",
+    "agentSubscribe": "0705b36eabfe02695cfc8b24dbef94c066da97224e7100f3cca8de862b2e9980",
+    "agentCharge1": "40df5fef389642c0606487d5f1800db059795a4e16d3ad5582f08ae228a01609",
+    "agentCharge2": "57487104233ac89f6032431e6080479955966192ca9281e58e3cb5f9cbd71042",
+    "agentCharge3": "2b0599467abf989185ca53d238838684cc52f72f01d545f45df208b39c71cfcd"
   },
   "subscriptions": {
     "live": {
@@ -85,6 +89,15 @@
       },
       "admin": "f4a9902a71f927cbd65a242722bce79c5c57581c88fad95175cac33c",
       "anchor": 1796919489000
+    },
+    "agent": {
+      "planId": "agent",
+      "seed": {
+        "txHash": "009222c27b7f90d5095df7860fef0cbf05b4f89eda2264d4414b8e4f45188e59",
+        "outputIndex": 0
+      },
+      "admin": "e9cc7928e087b0b6990b00f48a9b2a7676412e5b279f0238604b9496",
+      "anchor": 1796930504000
     }
   }
 }

@@ -36,6 +36,10 @@ they re-derive the wallet and its scripts from the plan and check them on
 chain. The full specification, with the threat model, is in
 [`spec/allowance.md`](spec/allowance.md).
 
+A charge may also take **part** of the period's budget: several usage charges
+fit in one period as long as their sum stays within the price. That is how an
+API provider bills an AI agent per task, against a weekly budget its owner set.
+
 Merchants list themselves in an on-chain **directory**, so any app can find
 them without a server: one transaction launches the merchant's Settings and
 publishes its plans as a UTxO at an address nobody can spend from. The profile
@@ -87,6 +91,8 @@ Example transactions, made by `just deploy`:
 | Open a second shop, "Atlas API", from a fresh wallet (Settings + directory, one tx) | [`1dd11499…d580`](https://preprod.cardanoscan.io/transaction/1dd11499fb98cf36b0fd6e486d13120881cacb738e2eb5ac579d0d51ba5ed580) |
 | Subscribe to Atlas' 5-minute plan, found through the directory | [`20595d2c…498f`](https://preprod.cardanoscan.io/transaction/20595d2c87e8519c5e004d21002c93d51c9fe20c54f53ab89005f70c2e0b498f) |
 | Atlas charges it | [`9479d503…cb36`](https://preprod.cardanoscan.io/transaction/9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36) |
+| AI agent: its owner opens a 50 tUSD/week budget with Northwind (`just agent-demo`) | [`0705b36e…9980`](https://preprod.cardanoscan.io/transaction/0705b36eabfe02695cfc8b24dbef94c066da97224e7100f3cca8de862b2e9980) |
+| Usage billed: 12, 18 and 15 tUSD (the next 10 tUSD is refused by the rule) | [`40df5fef…1609`](https://preprod.cardanoscan.io/transaction/40df5fef389642c0606487d5f1800db059795a4e16d3ad5582f08ae228a01609), [`57487104…1042`](https://preprod.cardanoscan.io/transaction/57487104233ac89f6032431e6080479955966192ca9281e58e3cb5f9cbd71042), [`2b059946…cfcd`](https://preprod.cardanoscan.io/transaction/2b0599467abf989185ca53d238838684cc52f72f01d545f45df208b39c71cfcd) |
 
 ## Quick start
 
@@ -135,6 +141,9 @@ collateral UTxO set in the wallet.
   evaluation, before anything is signed.
 - **Open your shop**: any wallet becomes a merchant with its own plans in one
   signed transaction, and shows up for everyone.
+- **AI agents**: an agent's weekly budget read from the chain, the usage the
+  provider billed against it, and a button that bills past the budget so the
+  rule can refuse it.
 - **Transparency**: the scripts behind it.
 
 Every action is a real preprod transaction built in the browser with the
@@ -151,6 +160,7 @@ just status                         # plans and subscriptions, read from the cha
 just deploy                         # launch the merchant, plans and a demo subscription
 just collector                      # charge every subscription when it is due, forever
 just -f off-chain/Justfile publish  # publish the deployment's plans in the directory
+just agent-demo                     # an AI agent spends its weekly budget until the chain stops it
 just -f off-chain/Justfile charge all
 just -f off-chain/Justfile --list   # subscribe, topup, cancel, token-mint, …
 ```
