@@ -16,7 +16,10 @@
     },
     "settingsPolicy": "6ce242f279170d109aadbe8b6bf58914fd654f88ec74306ac1e333bf",
     "settingsAddress": "addr_test1wpkwyshj0yts6yy64klgk6l43y206e203rk8gvr2c83n80czcar92",
-    "noticeAddress": "addr_test1vqk9faum9hhk8r7ps0zdgt0jguxflz4frz4a2z3nvww86acdszjr6"
+    "chargeKeys": [
+      "53d8a7ef79c284a9f713eb18563fd8526d5176741c5a650ec3b33301",
+      "2c54f79b2def638fc183c4d42df2470c9f8aa918abd50a33639c7d77"
+    ]
   },
   "plans": [
     {
@@ -36,68 +39,53 @@
       "suggestedPeriods": 3
     },
     {
-      "id": "agent",
-      "title": "AI agent budget",
-      "description": "An AI agent may spend up to this much per week, and only with this provider.",
-      "price": "50000000",
-      "interval": 604800000,
+      "id": "team",
+      "title": "Team plan",
+      "description": "Five seats, billed every 30 days.",
+      "price": "40000000",
+      "interval": 2592000000,
       "suggestedPeriods": 2
     }
   ],
   "scripts": {
+    "accountAddress": "addr_test1wqwne8tuzq7v4ts8eyszf5lnz95z7ya576gxsemkdfyqkwglyg7al",
+    "accountPolicy": "1d3c9d7c103ccaae07c92024d3f311682f13b4f6906867766a480b39",
+    "allowancesRule": "f4c40cf72cb047b6775fcf83821df27a9fcffa9f9dcaa953e050acce",
+    "referenceAddress": "addr_test1wz05gkkj6q8nwmu86pp4sen25vgfa9a5dusuqddxr7ar47g580wkj",
     "tusdPolicy": "d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf",
     "settingsPolicy": "6ce242f279170d109aadbe8b6bf58914fd654f88ec74306ac1e333bf",
-    "tokenPeriodLimitUnparameterised": "7670c0ae3b0e386901ed750f9c825803ac53cdbfd2f94ed8f5bdc02c",
-    "demoLiveWallet": "addr_test1wzc439qcgxfxvdnl5mrprmtnjpv63w8w48gf7kdccynt3mqv3yf8r",
-    "demoLiveWalletPolicy": "b1589418419266367fa6c611ed739059a8b8eea9d09f59b8c126b8ec",
-    "demoLiveTokenPeriodLimit": "4d1d543a571e4aeb56e3c91891bcc94479179c2dc6ab98b1ce37d461",
     "directoryAddress": "addr_test1wrmmm5d5rlpddwedgfuxkrhxh5lxcdxy62y0scmelj0hfpqj3a085",
-    "profilePolicy": "3a191136c28ec3e40bebee825adb7c4af73ba8b4f10ad579f72119f1"
+    "profilePolicy": "3a191136c28ec3e40bebee825adb7c4af73ba8b4f10ad579f72119f1",
+    "accountReference": "4eab355c46e514544f3a3165db81115a523b9eeb1bde86fb18e318ca686d07b8#0",
+    "allowancesReference": "9d45b9f9ee2e82c4003c1500efc7da2c14c2082b0e90306d374b3e5c9be46376#0"
   },
   "transactions": {
     "merchantSettingsLaunch": "45a44070e2a78bd4adbdc529aa7bb29c22b1bb05df9d0cc761e4d5fdee18a344",
-    "fundDemoSubscriber": "465dc1a7231bbcca1c8582b9e3e4e68991062cca48dc69fd052279fb9dcf2e9b",
-    "mintTestTokens": "edb185a8a95eec7f1177ea1328a2285548f48d2612b1a96228d68e791f410845",
-    "subscribeLive": "c63d8698efd5b52fe762b9e59c3931b926bfb829f79cf9feea4d669936f28836",
-    "chargeLive": "e0b56e790b51d161d3c6eed33de743a5ae47f08bf9460b6103db050e633c9d02",
-    "subscribePro": "ceea85af0e6d1fa79f122265bff5af88f627e868aeab0c35eebe57190ccbd6fe",
-    "cancelPro": "a43b9e06b3b2be45da29d659e56be9dacfac7195a55e9c88b90339b892465795",
-    "publishProfile": "e195963f02d711ad2caae7df7358a5cf55d7eecdabe3e5a2f7b293ea282a0529",
-    "openAtlasShop": "1dd11499fb98cf36b0fd6e486d13120881cacb738e2eb5ac579d0d51ba5ed580",
-    "subscribeAtlasLive": "20595d2c87e8519c5e004d21002c93d51c9fe20c54f53ab89005f70c2e0b498f",
-    "chargeAtlasLive": "9479d503f3d77a71232ab77fb5be3ceff2ee9dde8d5024dda661205f1260cb36",
-    "agentSubscribe": "0705b36eabfe02695cfc8b24dbef94c066da97224e7100f3cca8de862b2e9980",
-    "agentCharge1": "40df5fef389642c0606487d5f1800db059795a4e16d3ad5582f08ae228a01609",
-    "agentCharge2": "57487104233ac89f6032431e6080479955966192ca9281e58e3cb5f9cbd71042",
-    "agentCharge3": "2b0599467abf989185ca53d238838684cc52f72f01d545f45df208b39c71cfcd"
+    "publishProfile": "bee7953095ab18704d55b4690d63a2a12969c107300f4ac0b80f839ab5eec1b9",
+    "accountReferenceScript": "4eab355c46e514544f3a3165db81115a523b9eeb1bde86fb18e318ca686d07b8",
+    "allowancesReferenceScript": "9d45b9f9ee2e82c4003c1500efc7da2c14c2082b0e90306d374b3e5c9be46376",
+    "registerAllowancesRule": "3dc5e5e6efa3b2cf64c676cfeb04ff50dd9a3014dc9db4f76bbdbcec980b4d85",
+    "fundCollector": "94fd9756df9bf5e83ed095e258746fb06a6bcfcc9cc32234c73add389ac7fb06",
+    "proposeChargeKeys": "5ebe6fcf0dea1175ae848182e8d3e4d8221c114d7b952ea84ceaf16e27271698",
+    "applyChargeKeys": "0fef1ad8ddd676781e45ef91077cdd6180a7d7306b24849c1aaf2b2e34e8b52c",
+    "fundDemoSubscriber": "1fdbace3ba9d00cdf47959619a699cd492090c6b221b88e1450b76520f492f1c",
+    "mintTestTokens": "7552da6e466a766fbdf4e8b7bf39518a820b7f6f6c8fd1f5822619f6a4af5daa",
+    "openAccount": "3fd94c11ac4fa3d16820bf25b18192efc1a6a8f8fcb6d8cad44090966906906b",
+    "addSubscription": "44bbdf04398a1b8dbb07f3192b8b5ffd0c8416c25c239af7fa71023e7ed44961",
+    "chargeLive": "e20955474046b8f6cee59d6f270adb66c9d33f90bfd481260030e56966b9d07d",
+    "chargePro": "e1378e5f160bccc749b7a5dbae65762989578b3be4e5c1e6ee412c4864071b45",
+    "unsubscribe": "a7c8e5a1f61abb0a6cee562848a75057342cb8c4c324e2b369eabeb7b966e6b9",
+    "agentGrant": "ef662569cc16b2834ddc5a31c8098af2d6046de01a4249e742991d6f395b3fa0",
+    "agentCharge1": "01ec8dc233297d563a27225ce466130c59a48ece4eba3ffe6653d6f2db7aadd8",
+    "agentCharge2": "82c876cc3b6c6098e29daad59f1a2efbb88a542ded77f96e2106717e5155ebff",
+    "agentCharge3": "2794856c7a57bace5414e8cd786f8dfc1024c4eab2c28bb2766b73f702cd9ea6"
   },
-  "subscriptions": {
-    "live": {
-      "planId": "live",
+  "accounts": {
+    "demo": {
       "seed": {
-        "txHash": "edb185a8a95eec7f1177ea1328a2285548f48d2612b1a96228d68e791f410845",
+        "txHash": "32070c490d4aeb9ee8f69df32abfd27b30cc4adc01533bf7f2b71d7de71e9786",
         "outputIndex": 0
-      },
-      "admin": "f4a9902a71f927cbd65a242722bce79c5c57581c88fad95175cac33c",
-      "anchor": 1796919388000
-    },
-    "proCancelled": {
-      "planId": "pro",
-      "seed": {
-        "txHash": "c63d8698efd5b52fe762b9e59c3931b926bfb829f79cf9feea4d669936f28836",
-        "outputIndex": 2
-      },
-      "admin": "f4a9902a71f927cbd65a242722bce79c5c57581c88fad95175cac33c",
-      "anchor": 1796919489000
-    },
-    "agent": {
-      "planId": "agent",
-      "seed": {
-        "txHash": "009222c27b7f90d5095df7860fef0cbf05b4f89eda2264d4414b8e4f45188e59",
-        "outputIndex": 0
-      },
-      "admin": "e9cc7928e087b0b6990b00f48a9b2a7676412e5b279f0238604b9496",
-      "anchor": 1796930504000
+      }
     }
   }
 }
