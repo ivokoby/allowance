@@ -3,3 +3,5 @@ dist/
 # Personal keys (Blockfrost project id). Copy .env.example to .env.
 .env
 .env.local
+# Cloudflare local state
+.wrangler/

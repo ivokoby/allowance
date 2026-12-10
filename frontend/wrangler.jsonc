@@ -1,0 +1,18 @@
+// Hosting on Cloudflare Workers: `just -f frontend/Justfile deploy`
+// (run `npx wrangler login` once first).
+{
+  "name": "allowance",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // App routes (/subscribe/…, /merchant/…) all load index.html.
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/koios/*"]
+  },
+  "vars": {
+    // Must match CARDANO_NETWORK in the repo-root .env.
+    "KOIOS_URL": "https://preprod.koios.rest"
+  }
+}

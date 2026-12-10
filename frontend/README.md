@@ -14,7 +14,9 @@ just frontend                            # http://localhost:5173
   value ends up in the browser bundle, so use a key that is only for this app.
 - **Koios** sends no CORS headers, so the app calls it on its own origin under
   `/koios/`; the Vite dev and preview servers forward that path
-  (`vite.config.ts`). A hosted copy needs the same rewrite.
+  (`vite.config.ts`), and so does the Cloudflare Worker that hosts the built app
+  (`worker/index.js`, `wrangler.jsonc`; publish with `just -f frontend/Justfile deploy`
+  after `npx wrangler login`).
 - **Real or demo**: when `../deployments/<network>.json` exists (written by
   `just deploy`), every action is a real transaction; otherwise, or with
   `VITE_ALLOWANCE_MODE=demo`, the app simulates them in the browser.

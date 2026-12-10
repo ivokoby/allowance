@@ -4,7 +4,6 @@
 default:
     @just --list
 
-# Install dependencies when missing
 # Install dependencies when missing, or when package.json changed since
 install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
@@ -18,6 +17,15 @@ build: install
 
 test: install
     npm test
+
+# Run the production build locally the way Cloudflare serves it (http://localhost:8787)
+preview-worker: build
+    npx --yes wrangler@4 dev
+
+# Publish to Cloudflare Workers (run `npx wrangler login` once first).
+# wrangler.jsonc serves dist/ and forwards /koios/* to Koios.
+deploy: build
+    npx --yes wrangler@4 deploy
 
 clean:
     rm -rf dist
