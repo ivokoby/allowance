@@ -10,6 +10,7 @@ node_modules/
 
 # Environment
 .env.local
+*.local
 # The off-chain secrets file (MNEMONIC). The root .env is the shared
 # connection seam and is committed.
 off-chain/.env
@@ -32,3 +33,8 @@ blueprint/plutus.json
 devnet/logs/
 devnet/.yaci-devnet.log
 devnet/yaci-cli.history
+
+# Allowance: a local devnet's deployment (the devnet resets) and the
+# collector's working state
+deployments/devnet.json
+off-chain/collector-state.*.json
