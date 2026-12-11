@@ -35,6 +35,20 @@ Two scripts, deployed once and shared by every account:
 | [`account`](on-chain/validators/account.ak) | The smart wallet. Every account is a UTxO at this one script, holding an NFT that proves it was created through it. | An account can only be spent with its rule's approval; its rules never change; one account per transaction. |
 | [`allowances`](on-chain/validators/allowances.ak) | The rule: the table of allowances of every account ([logic](on-chain/lib/allowance/table.ak)). | Only the owner opens, manages and closes an account. A spender takes at most its row's budget per period, of its row's token, paid to its row's recipient with a receipt, and changes nothing else. Anyone may add funds; nobody else may take any. |
 
+**What comes from contracts-library, and why the wallet is a fork.** The
+account keeps the library's smart wallet model as it is: its `WalletDatum`,
+its redeemers, its deposit and withdrawal checks, rules delegated to spender
+scripts, `signed_m_of_n` authorization and the Settings protocol. It forks the
+reference `smart_wallet` validator for one reason: that validator is compiled
+once per wallet and asks for its admins' signatures on every spend, and a
+recurring charge happens when the payer is not there to sign. In the fork a
+spend is authorized by the account's rule alone, and it is no weaker for it:
+the rule demands the owner's signature for everything except a charge, a
+charge is bound to its row's budget, token, period and recipient, an account
+cannot exist without a rule, and its rules can never be replaced. Every
+difference is listed at the top of
+[`account.ak`](on-chain/validators/account.ak).
+
 A merchant's charging keys live in a contracts-library **Settings** instance.
 A subscription names the Settings, not a key, so a merchant replaces a leaked
 key with two transactions and no subscriber signs anything. Charges always pay
@@ -47,7 +61,10 @@ reconcile from its own address. Merchants list their plans in an on-chain
 **directory**, so no server or registry is needed to find them.
 
 The full specification, with invariants and the threat model, is in
-[`spec/allowance.md`](spec/allowance.md).
+[`spec/allowance.md`](spec/allowance.md). The on-chain suite has 166 tests:
+163 examples, most of them attacks that must fail, and 3 properties that
+check over random instants, states and amounts that a period never pays more
+than its cap.
 
 ## Deployed on preprod
 
@@ -88,9 +105,18 @@ Example transactions, made by `just deploy` and `just agent-demo`:
 
 ## Quick start
 
-Runs on Linux (or WSL). Needs [just](https://just.systems), Node 22 and
-[Aiken](https://aiken-lang.org) 1.1.24; the end-to-end test downloads and runs
-a local [Yaci DevKit](https://devkit.yaci.xyz) devnet.
+Runs on Linux (or WSL) and macOS arm64. It needs:
+
+| Tool | Version | Install |
+| --- | --- | --- |
+| [just](https://just.systems) | 1.43 or newer (1.36 is too old for these Justfiles) | [packages](https://just.systems/man/en/packages.html) |
+| Node | 22 | [nodejs.org](https://nodejs.org) |
+| [Aiken](https://aiken-lang.org) | 1.1.24 | `aiken` via [aikup](https://aiken-lang.org/installation-instructions) |
+| [Yaci DevKit](https://devkit.yaci.xyz) | 0.12 | `npm install -g @bloxbean/yaci-devkit` |
+
+Yaci DevKit is the local devnet the end-to-end test runs on. Without it
+`just test` still passes, but it skips that test and says so in its last
+lines: install it to run the whole suite.
 
 ```bash
 just build      # on-chain (writes blueprint/plutus.json), then the off-chain SDK

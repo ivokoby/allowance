@@ -29,9 +29,14 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
     exit 1
   fi
   echo "• yaci-devkit not installed — running the test without a devnet (it will skip)."
-  echo "  Install it for the full integration test:"
-  echo "  npm install -g @bloxbean/yaci-devkit"
-  exec node integration.test.mjs
+  node integration.test.mjs
+  # Say it again after the test output, where it is read: a green run without
+  # a devnet has not run the end-to-end test.
+  echo ""
+  echo "⚠ END-TO-END TEST SKIPPED: yaci-devkit is not installed, so no devnet was started."
+  echo "  Everything above passed, but no transaction was built or submitted."
+  echo "  Install it and run \`just test\` again:  npm install -g @bloxbean/yaci-devkit"
+  exit 0
 fi
 
 DEVNET_PID=""

@@ -75,12 +75,13 @@ A local throwaway chain for development and integration tests. Its `dev` is a **
 
 The generated gift card example was replaced by **Allowance**, non-custodial recurring payments on contracts-library smart wallets. Its specification is [`spec/allowance.md`](spec/allowance.md); read it before changing the validator or a transaction, and update it in the same change.
 
-- `on-chain/` holds one validator, `token_period_limit` (a fork of contracts-library's `lovelace_spending_period_limit`), and its tests.
+- `on-chain/` holds two validators and their tests: `account` (a fork of contracts-library's reference `smart_wallet`, without parameters, shared by every account) and `allowances` (the rule with the table of allowances; its period arithmetic is a fork of the library's `lovelace_spending_period_limit`).
+- `collector-worker/` is the collector as a scheduled Cloudflare Worker; it runs the same pass as `just collector`.
 - `off-chain/` is the Allowance SDK (`src/allowance/`, browser and Node), the merchant CLI and collector (`src/cli.ts`, `src/collector.ts`, Node only through `src/node.ts`), and the devnet end-to-end test with attacks (`src/allowance.integration.test.ts`).
 - `frontend/` is a Vue web app. It installs the off-chain component as an npm package (`allowance-off-chain`, `file:../off-chain`, its built `dist/`), the way any dApp would install an SDK; it never imports off-chain source files. `just frontend` builds the off-chain package first.
 - `deployments/<network>.json` holds the public data of a network's deployment (token, merchant, plans, example transactions). `just deploy` writes it; the CLI and the web app read it.
 
-This project was generated with `--contracts-library` (**beta**). On-chain it uses the `input-output-hk/contracts-library-aiken` package; off-chain it builds the smart wallet, Settings and library rules through `@contracts-library/meshjs`. Those validators are **not** in `blueprint/plutus.json`: they ship precompiled in `@contracts-library/meshjs`, so don't look for them in (or add them to) the on-chain component. The library is pre-release and not audited; keep the Aiken and npm package versions pinned and bump them together (v0.2.0 on both sides), and expect breaking changes between v0.x releases.
+This project was generated with `--contracts-library` (**beta**). On-chain it uses the `input-output-hk/contracts-library-aiken` package (the smart wallet's datum, redeemers and checks, authorization, and the Settings protocol); off-chain it builds transactions and the merchants' Settings through `@contracts-library/meshjs`. The Settings validator is **not** in `blueprint/plutus.json`: it ships precompiled in `@contracts-library/meshjs`, so don't look for it in (or add it to) the on-chain component. The library is pre-release and not audited; keep the Aiken and npm package versions pinned and bump them together (v0.2.0 on both sides), and expect breaking changes between v0.x releases.
 
 ## Cardano knowledge: use cardano-dev-skills
 

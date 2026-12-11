@@ -1,10 +1,10 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of allowance
 #
-# Builds our own validator, `token_period_limit`, into ../blueprint/plutus.json.
-# The smart wallet, Settings and the library's rules are not built here: they
-# ship precompiled in @contracts-library/meshjs and the off-chain component
-# applies their parameters.
+# Builds our two validators, `account` and `allowances`, into
+# ../blueprint/plutus.json. The merchants' Settings validator is not built
+# here: it ships precompiled in @contracts-library/meshjs and the off-chain
+# component applies its parameters.
 
 build:
     @aiken build
