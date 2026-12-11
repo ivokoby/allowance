@@ -1,6 +1,6 @@
 # Pitch
 
-- [`allowance-pitch.pdf`](allowance-pitch.pdf): the pitch, 11 slides.
+- [`allowance-pitch.pdf`](allowance-pitch.pdf): the pitch, 12 slides.
 - [`pitch.html`](pitch.html): its source, one `<section>` per slide (1280 × 720).
   Open it in a browser to read it; `pitch.html#s3` shows the third slide alone.
 

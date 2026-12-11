@@ -193,13 +193,13 @@
       <div>
         <div class="card" style="margin-bottom:16px">
           <h3><span class="mono" style="color:var(--teal)">account</span> · the smart wallet</h3>
-          <p>A fork of IOG's contracts-library smart wallet with no parameters: one script for everyone, stored on chain once and used by reference. Every account is a UTxO at one address.</p>
+          <p>IOG's contracts-library smart wallet, forked for one reason: the reference wallet asks its admins to sign every spend, and a recurring charge happens when the payer is away. Here the rule authorizes each spend, and the owner still signs everything that is not a charge. Datum, redeemers, checks and Settings are the library's.</p>
         </div>
         <div class="card">
           <h3><span class="mono" style="color:var(--teal)">allowances</span> · the rule</h3>
           <p>The table of who may take what. Registered once per network. A new account or a new merchant deploys nothing.</p>
         </div>
-        <p class="cap" style="margin-top:18px"><span class="amt">163</span> on-chain tests. An end-to-end test on a local devnet builds <span class="amt">25</span> attacks as real transactions and checks that each one is refused.</p>
+        <p class="cap" style="margin-top:18px"><span class="amt">166</span> on-chain tests, 3 of them properties over random states. An end-to-end test on a local devnet builds <span class="amt">25</span> attacks as real transactions and checks that each one is refused.</p>
       </div>
       <div>
         <p class="cap" style="margin:0 0 14px; color:var(--g2)">A charge is valid only if all of this holds:</p>
@@ -297,6 +297,43 @@
 
 <!-- 10 -->
 <section id="s10">
+  <div class="eyebrow"><i></i> Go to market</div>
+  <h1>What merchants use today, <em>and who pays first.</em></h1>
+  <div class="body">
+    <div class="cols c3" style="gap:18px">
+      <div class="card">
+        <h3>The alternatives</h3>
+        <ul class="checks" style="margin-top:14px">
+          <li><b>Cards.</b> They pull, at 2.9% plus 30 cents, with chargebacks and a bank in the middle.</li>
+          <li><b>A transfer every month.</b> The payer has to remember. Each renewal is a chance to leave.</li>
+          <li><b>Prepaid or streamed.</b> The money is locked up front and the rate is fixed: it cannot bill usage.</li>
+          <li><b>Token approvals</b>, as on Ethereum: no period and no fixed recipient, and Cardano's native tokens have none at all.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>The first merchant</h3>
+        <ul class="checks" style="margin-top:14px">
+          <li><b>Who.</b> Services that already bill in ADA or stablecoins: API and infrastructure providers, tooling, paid communities, DAOs paying contributors.</li>
+          <li><b>The ask.</b> List the plans with a web form and share a checkout link. No code and no server.</li>
+          <li><b>The offer.</b> The hosted collector free for the first three months.</li>
+          <li><b>The goal.</b> Three design partners on mainnet with USDCx, and their numbers published.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What it earns</h3>
+        <p style="margin-top:14px">0.5% of what the hosted collector collects.</p>
+        <div class="row" style="padding:10px 0"><span>$100k a month</span><span class="amt">$500</span></div>
+        <div class="row" style="padding:10px 0"><span>$1M a month</span><span class="amt">$5,000</span></div>
+        <div class="row" style="padding:10px 0"><span>$3.35M a month</span><span class="amt">$16,750</span></div>
+        <p class="cap" style="margin-top:12px">The last row is 5% of the $67M in stablecoins on Cardano changing hands through allowances each month: about $200k a year. A scenario to size the business, not a forecast.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Allowance</span><span>10</span></div>
+</section>
+
+<!-- 11 -->
+<section id="s11">
   <div class="eyebrow"><i></i> Common questions</div>
   <h1>Four things <em>worth asking.</em></h1>
   <div class="body">
@@ -308,13 +345,13 @@
     </div>
     <p class="cap" style="margin-top:18px; font-size:15px">And when the indexer fails? The app keeps the last state it read, its proxy serves the last good answer, and a second source takes over when configured. It becomes read-only, not blank.</p>
   </div>
-  <div class="foot"><span>Allowance</span><span>10</span></div>
+  <div class="foot"><span>Allowance</span><span>11</span></div>
 </section>
 
-<!-- 11 -->
-<section id="s11">
+<!-- 12 -->
+<section id="s12">
   <div class="eyebrow"><i></i> Where it stands</div>
-  <h1>Built in four days. <em>Honest about what is missing.</em></h1>
+  <h1>What works today, <em>and what is missing.</em></h1>
   <div class="body">
     <div class="cols c2">
       <div class="card">
@@ -332,13 +369,13 @@
           <li>An audit. The code and the library it builds on are pre-release.</li>
           <li>Mainnet with a real stablecoin: any token works, USDCx first.</li>
           <li>Several accounts per transaction, so a collector's cost drops with volume.</li>
-          <li>A first merchant: a digital service already selling in crypto.</li>
+          <li>Three design partners on mainnet, and their numbers published.</li>
         </ul>
       </div>
     </div>
     <p class="lead" style="margin-top:30px">Recurring payments are demand for the dollars Cardano already has, and it does not depend on speculation.</p>
   </div>
-  <div class="foot"><span>allowance-cardano.pages.dev · github.com/ivokoby/allowance</span><span>11</span></div>
+  <div class="foot"><span>allowance-cardano.pages.dev · github.com/ivokoby/allowance</span><span>12</span></div>
 </section>
 
 </body>
