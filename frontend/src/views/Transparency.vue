@@ -102,7 +102,7 @@ const sources = [
   { label: 'The specification', path: 'spec/allowance.md' },
   { label: 'Account contract', path: 'on-chain/validators/account.ak' },
   { label: 'Allowances rule', path: 'on-chain/validators/allowances.ak' },
-  { label: 'Attack tests (163 in total)', path: 'on-chain/lib/allowance/table.test.ak' },
+  { label: 'Attack tests (166 in total, 3 of them properties)', path: 'on-chain/lib/allowance/table.test.ak' },
   { label: 'End-to-end test on a devnet', path: 'off-chain/src/allowance.integration.test.ts' },
 ]
 </script>

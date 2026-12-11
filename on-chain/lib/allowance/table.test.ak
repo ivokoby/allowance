@@ -1,3 +1,4 @@
+use aiken/fuzz
 use aiken/interval.{Interval}
 use allowance/table.{
   AccountState, Allowance, Key, Members, Receipt, Spender, allowance_fresh,
@@ -1530,4 +1531,92 @@ test top_up_of_an_account_without_rows_takes_only_lovelace() {
     )
   }
   empty(funds(ada + 1_000_000, 1_000)) && !empty(funds(ada, 1_001))
+}
+
+// -------------------------------------------------------------- properties
+//
+// The examples above pin down each rule at a chosen point. These check the
+// promise itself over random instants, states and amounts: whatever the
+// history of a row, a period never pays out more than `max_spend` (100 here,
+// with periods of 1 000 ms: the fuzzers' bounds are written out).
+
+/// An honest charge of `amount` at `at` on a row whose stored state is
+/// (`stored_period`, `stored_spend`): the right payment, receipt and next
+/// state. Only the amount may be more than the row allows.
+fn honest_charge(
+  at: Int,
+  stored_period: Int,
+  stored_spend: Int,
+  amount: Int,
+) -> Bool {
+  let period = period_end(at, anchor, interval_ms)
+  let total =
+    if stored_period == period {
+      stored_spend + amount
+    } else {
+      amount
+    }
+  charge(
+    at,
+    1_000,
+    1_000 - amount,
+    row(stored_period, stored_spend),
+    row(period, total),
+  )
+}
+
+/// Within one period, a charge is accepted exactly when what was already paid
+/// plus the new amount stays within the cap.
+test prop_a_period_never_pays_more_than_the_cap(
+  (offset, spent, amount) via fuzz.tuple3(
+    fuzz.int_between(0, 50_000),
+    fuzz.int_between(0, 100),
+    fuzz.int_between(1, 300),
+  ),
+) {
+  let at = anchor + offset
+  let period = period_end(at, anchor, interval_ms)
+  honest_charge(at, period, spent, amount) == ( spent + amount <= max_spend )
+}
+
+/// Missed periods are gone: however many went by uncharged, and whatever was
+/// paid in the last one that was charged, a new period allows the cap and no
+/// more.
+test prop_missed_periods_never_add_up(
+  (offset, missed, spent, amount) via fuzz.tuple4(
+    fuzz.int_between(0, 50_000),
+    fuzz.int_between(1, 40),
+    fuzz.int_between(0, 100),
+    fuzz.int_between(1, 300),
+  ),
+) {
+  let at = anchor + missed * interval_ms + offset
+  let period = period_end(at, anchor, interval_ms)
+  let stored_period = period - missed * interval_ms
+  honest_charge(at, stored_period, spent, amount) == ( amount <= max_spend )
+}
+
+/// Time cannot be bent. A charge is accepted only when its whole validity
+/// range lies in one period, so its amount can be counted against that period
+/// alone; and never for a period before the one already charged.
+test prop_a_charge_belongs_to_one_period_and_never_to_a_past_one(
+  (offset, width, back) via fuzz.tuple3(
+    fuzz.int_between(0, 50_000),
+    fuzz.int_between(0, 3_000),
+    fuzz.int_between(1, 20),
+  ),
+) {
+  let lower = anchor + offset
+  let upper = lower + width
+  let period = period_end(lower, anchor, interval_ms)
+  let in_one_period =
+    charge_between(lower, upper, 1_000, 950, row(0, 0), row(period, 50))
+  // The row was already charged for a later period: this one is closed.
+  let later = period + back * interval_ms
+  let in_a_past_period =
+    charge_between(lower, lower, 1_000, 950, row(later, 0), row(period, 50))
+  and {
+    in_one_period == ( upper < period ),
+    !in_a_past_period,
+  }
 }
