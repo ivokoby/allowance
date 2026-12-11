@@ -104,6 +104,12 @@ budget, a key rotation, top-ups, cancel, withdraw and close. Along the way it
 builds every attack of the threat model that can be tried with a transaction
 and checks that the scripts refuse it.
 
+The first `just test` on a machine downloads the devnet's components (about
+700 MB) before it can start; the test waits up to 15 minutes for that. If it
+still stops with `Cluster not found`, start the devnet once with
+`just -f devnet/Justfile dev`, stop it with Ctrl-C when it is up, and run
+`just test` again.
+
 ### Configuration
 
 - [`.env`](.env): `CARDANO_NETWORK=preprod` (shared by every component).
