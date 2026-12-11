@@ -170,7 +170,8 @@ There are two ways to host it:
 - **A scheduled worker** ([`collector-worker/`](collector-worker)): a
   Cloudflare Worker that wakes once a minute and runs the same pass. Its only
   secret is the collector's key; it reads the chain through Koios, which needs
-  no key. This is what charges the demo on preprod.
+  no key. This is what charges the demo on preprod, until the end date set
+  in its configuration.
 - **A process of your own**: Node 22, this repository built with `just build`,
   and `off-chain/.env.local` with `DEMETER_API_KEY` and `COLLECTOR_MNEMONIC`.
   Any host that keeps a process alive is enough.

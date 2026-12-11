@@ -9,16 +9,25 @@ _install:
     npm install --no-audit --no-fund
     node scripts/extract-wasm.mjs
 
-# Run it locally against the network in wrangler.jsonc. The key comes from
-# off-chain/.collector.<network>.local (written by `just deploy`). Trigger a
-# pass with: curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"
+# The admin wallet's words, read from off-chain/.env.local without printing them
+_admin := "sed -n 's/^MNEMONIC=//p' ../off-chain/.env.local | tr -d '\"' | head -n 1"
+
+# Run it locally against the network in wrangler.jsonc. The keys come from
+# off-chain/ (written by `just deploy` there). Trigger a pass with
+#   curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"        (collector)
+#   curl "http://localhost:8787/__scheduled?cron=*/10+*+*+*+*"     (keeper)
 dev network="preprod": _install
-    printf 'COLLECTOR_MNEMONIC="%s"\n' "$(cat ../off-chain/.collector.{{network}}.local)" > .dev.vars
+    @(printf 'COLLECTOR_MNEMONIC="%s"\n' "$(cat ../off-chain/.collector.{{network}}.local)"; printf 'KEEPER_MNEMONIC="%s"\n' "$({{_admin}})") > .dev.vars
     npx wrangler dev --test-scheduled
 
 # Store the collector's key as the worker's secret (once, and after rotating it)
 secret network="preprod": _install
     npx wrangler secret put COLLECTOR_MNEMONIC < ../off-chain/.collector.{{network}}.local
+
+# Optional: store the merchant's admin wallet too, so the worker also runs the
+# demo's keeper (gathers payments, tops up the collector and the demo account)
+secret-keeper: _install
+    {{_admin}} | tr -d '\n' | npx wrangler secret put KEEPER_MNEMONIC
 
 # Publish the worker (run `npx wrangler login` once first)
 deploy: _install

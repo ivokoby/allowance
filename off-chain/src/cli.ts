@@ -59,6 +59,7 @@ import {
   withdraw,
 } from "./allowance/index.js";
 import { type CollectorRecord, runCollector, servedPlans } from "./collector.js";
+import { keepOnce as keeperPass } from "./keeper.js";
 import { ensureProtocol } from "./setup.js";
 import { type Deployment, type DeploymentPlan, planOf, plansOf } from "./deployment.js";
 import {
@@ -553,46 +554,26 @@ async function sweepCmd() {
   console.log("Nothing left to gather.");
 }
 
-/**
- * One pass of `keeper`, with the merchant's admin wallet: gather the payments
- * received once a few have piled up (each arrives as its own output and holds
- * about 1.2 ADA the collector advanced), send ADA to the collector when it
- * runs low, and, on a test network, add test tokens to the demo account so
- * its subscriptions keep being charged. The last one uses the deposit anyone
- * may make: the keeper is not the account's owner and cannot take anything out.
- */
+/** One pass of `keeper` (see keeper.ts), with the reserves the environment asks for. */
 async function keepOnce(env: AllowanceEnv, ctx: Ctx, deployment: Deployment): Promise<void> {
-  const own = await ctx.wallet.getChangeAddress();
-  const pending = await listReceipts(ctx.provider, own);
-  if (pending.length >= 12) {
-    for (;;) {
-      const swept = await sweepReceipts(ctx);
-      if (!swept) break;
-      console.log(`Gathering ${swept.count} payment(s) …`);
-      await send(swept.built, ctx, own);
-    }
-  }
-
-  // How much to keep in reserve: enough for hours by default, for days when
-  // the keeper only runs now and then (a charge costs the collector about
-  // 1.6 ADA: the fee, plus the ADA that travels with the payment).
-  const reserve = (name: string, fallback: number) => BigInt(Math.round((Number(process.env[name] ?? "") || fallback) * 1_000_000));
-  const collector = await collectorWallet(env, ctx);
-  await fundTo(ctx, collector.address, reserve("KEEPER_COLLECTOR_MIN_ADA", 60), reserve("KEEPER_COLLECTOR_TOPUP_ADA", 150), "the collector");
-
-  const demo = deployment.accounts?.demo;
-  if (demo && env.deploymentName !== "mainnet") {
-    const view = await awaitAccount(ctx.provider, demo, ctx.networkId);
-    if (tusdIn(view) < reserve("KEEPER_ACCOUNT_MIN", 40)) {
-      const amount = reserve("KEEPER_ACCOUNT_TOPUP", 60);
-      if ((await balances(ctx, own)).tusd < amount) {
-        console.log("Minting test tUSD …");
-        await send(await mintTestTokens(ctx, amount > 500_000_000n ? amount : 500_000_000n), ctx, own);
-      }
-      console.log(`Adding ${formatAmount(amount)} to the demo account (it held ${formatAmount(tusdIn(view))}) …`);
-      await send(await deposit(ctx, demo, testToken(), amount), ctx, protocolOf(ctx.networkId).accountAddress);
-    }
-  }
+  const reserve = (name: string) => {
+    const value = Number(process.env[name] ?? "");
+    return value > 0 ? BigInt(Math.round(value * 1_000_000)) : undefined;
+  };
+  const given = {
+    collectorMin: reserve("KEEPER_COLLECTOR_MIN_ADA"),
+    collectorTopup: reserve("KEEPER_COLLECTOR_TOPUP_ADA"),
+    accountMin: reserve("KEEPER_ACCOUNT_MIN"),
+    accountTopup: reserve("KEEPER_ACCOUNT_TOPUP"),
+  };
+  await keeperPass({
+    ctx,
+    fetcher: ctx.provider,
+    networkId: ctx.networkId,
+    collectorAddress: (await collectorWallet(env, ctx)).address,
+    demoAccount: env.deploymentName === "mainnet" ? undefined : deployment.accounts?.demo,
+    reserves: Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
+  });
 }
 
 /**

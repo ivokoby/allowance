@@ -12,10 +12,12 @@ differs.
 
 | | |
 | --- | --- |
-| Schedule | every minute (`wrangler.jsonc`) |
+| Schedule | the collector every minute, the keeper every ten (`wrangler.jsonc`) |
 | Reads the chain through | Koios, no key needed |
 | Secret | `COLLECTOR_MNEMONIC`, the collector's key |
 | What that key can do | charge inside each allowance's limit, paying the merchant. It holds only the ADA for fees |
+| Optional secret | `KEEPER_MNEMONIC`, the merchant's admin wallet: with it the worker also runs the demo's keeper |
+| End date | `STOP_AFTER` in `wrangler.jsonc`: after it the worker does nothing. A demo should not run forever |
 | Public address | none: the schedule is all it needs |
 
 ## Commands
@@ -24,14 +26,25 @@ differs.
 just dev       # run it locally; trigger a pass with
                #   curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"
 just secret    # store the collector's key as the worker's secret (once)
+just secret-keeper   # optional: store the admin wallet's key, for the keeper
 just deploy    # publish it (after `npx wrangler login`)
 just logs      # follow the deployed worker's log
 ```
 
-`just dev` and `just secret` read the key from
+`just dev` and `just secret` read the collector's key from
 `off-chain/.collector.<network>.local`, the file `just deploy` in the
-repository root writes when it sets a merchant up. Neither file nor secret is
+repository root writes when it sets a merchant up; `just secret-keeper` reads
+`MNEMONIC` from `off-chain/.env.local`. Neither the files nor the secrets are
 in git.
+
+## The keeper
+
+A public demo with a plan charged every five minutes spends its funds within
+hours. The keeper ([`off-chain/src/keeper.ts`](../off-chain/src/keeper.ts))
+keeps it going with the merchant's admin wallet: it gathers the payments
+received, sends ADA to the collector when it runs low, and adds test tokens to
+the demo account with the deposit anyone may make. Its reserves are the
+`KEEPER_*` values in `wrangler.jsonc`. A real merchant runs only the collector.
 
 ## Two things a Worker needs that Node does not
 

@@ -15,6 +15,10 @@
       "types": "./dist/collector.d.ts",
       "import": "./dist/collector.js"
     },
+    "./keeper": {
+      "types": "./dist/keeper.d.ts",
+      "import": "./dist/keeper.js"
+    },
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"

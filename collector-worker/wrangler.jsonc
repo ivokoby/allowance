@@ -1,7 +1,8 @@
 {
   // The collector, hosted: Cloudflare wakes it once a minute and it charges
-  // what is due. Its only secret is the collector's key (COLLECTOR_MNEMONIC),
-  // which can do one thing: charge inside each allowance's limit.
+  // what is due. Its secret is the collector's key (COLLECTOR_MNEMONIC), which
+  // can do one thing: charge inside each allowance's limit. Every ten minutes
+  // it also runs the demo's keeper, if KEEPER_MNEMONIC is set.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "allowance-collector",
   "main": "src/index.ts",
@@ -11,8 +12,17 @@
   // serves the health check locally.
   "workers_dev": false,
   "preview_urls": false,
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": { "crons": ["* * * * *", "*/10 * * * *"] },
   "limits": { "cpu_ms": 120000 },
   "observability": { "enabled": true },
-  "vars": { "CARDANO_NETWORK": "preprod" }
+  "vars": {
+    "CARDANO_NETWORK": "preprod",
+    // The preprod demo is temporary: after this moment the worker does nothing.
+    "STOP_AFTER": "2026-12-21T00:00:00Z",
+    // The keeper's reserves: about three days of the demo's 5-minute plan.
+    "KEEPER_COLLECTOR_MIN_ADA": "300",
+    "KEEPER_COLLECTOR_TOPUP_ADA": "500",
+    "KEEPER_ACCOUNT_MIN": "300",
+    "KEEPER_ACCOUNT_TOPUP": "1000"
+  }
 }

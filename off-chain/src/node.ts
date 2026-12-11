@@ -219,3 +219,4 @@ export function saveDeployment(name: string, deployment: Deployment): string {
 }
 
 export { collectOnce, runCollector, servedPlans, type CollectorOptions, type CollectorRecord } from "./collector.js";
+export { DEFAULT_RESERVES, keepOnce, type KeeperOptions, type Reserves } from "./keeper.js";
