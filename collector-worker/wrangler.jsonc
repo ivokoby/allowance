@@ -1,0 +1,18 @@
+{
+  // The collector, hosted: Cloudflare wakes it once a minute and it charges
+  // what is due. Its only secret is the collector's key (COLLECTOR_MNEMONIC),
+  // which can do one thing: charge inside each allowance's limit.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "allowance-collector",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // No public address: the schedule is all it needs. `wrangler dev` still
+  // serves the health check locally.
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "limits": { "cpu_ms": 120000 },
+  "observability": { "enabled": true },
+  "vars": { "CARDANO_NETWORK": "preprod" }
+}

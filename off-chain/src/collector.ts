@@ -4,8 +4,9 @@
 // a hot key that can only charge within each subscription's budget, and only
 // to the merchant's payout address. If it leaks, the merchant replaces it in
 // its Settings and nothing else changes.
-
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+//
+// Nothing here touches the file system or the process, so the same pass runs
+// in Node (the CLI) and in a scheduled worker (../collector-worker).
 
 import type { IFetcher } from "@meshsdk/core";
 
@@ -32,8 +33,15 @@ export interface CollectorOptions {
   networkId: number;
   /** The plans to charge, or how to find them at the start of each pass. */
   plans: Plan[] | (() => Promise<Plan[]>);
-  /** Where to keep what the collector has seen and done (JSON). */
-  statePath?: string;
+  /** Where to keep what the collector has seen and done, if anywhere. */
+  state?: { load(): CollectorRecord; save(record: CollectorRecord): void };
+  /**
+   * Stop starting charges after this long (ms). A host that limits how long a
+   * run may take sets it; what is left is charged on the next pass.
+   */
+  budgetMs?: number;
+  /** How long to wait for each charge to confirm (ms, default 240 000). */
+  confirmTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
@@ -59,11 +67,6 @@ export async function servedPlans(ctx: TxContext, fetcher: IFetcher, networkId: 
   return served.flat();
 }
 
-function loadRecord(path?: string): CollectorRecord {
-  if (path && existsSync(path)) return JSON.parse(readFileSync(path, "utf-8")) as CollectorRecord;
-  return { subscriptions: {} };
-}
-
 /**
  * One pass: read every open account, pick the rows that are subscriptions to
  * one of `plans`, and charge those that are due, one at a time (each charge waits for its
@@ -72,10 +75,11 @@ function loadRecord(path?: string): CollectorRecord {
  * Errors are logged and the pass goes on with the next subscription.
  */
 export async function collectOnce(options: CollectorOptions): Promise<{ charged: number; checked: number }> {
-  const { ctx, fetcher, networkId, statePath } = options;
+  const { ctx, fetcher, networkId, state } = options;
+  const startedAt = Date.now();
   const plans = typeof options.plans === "function" ? await options.plans() : options.plans;
   const log = options.log ?? ((line: string) => console.log(line));
-  const record = loadRecord(statePath);
+  const record = state?.load() ?? { subscriptions: {} };
 
   let charged = 0;
   let checked = 0;
@@ -97,16 +101,24 @@ export async function collectOnce(options: CollectorOptions): Promise<{ charged:
         continue;
       }
       if (touched.has(accountKey(account.ref))) continue; // next pass, on the account's new UTxO
+      if (options.budgetMs !== undefined && Date.now() - startedAt > options.budgetMs) continue; // next pass
       const result = await charge(ctx, plan, account.ref, { anchor: row.anchor, view: account });
       await result.built.sign();
       await result.built.submit();
       touched.add(accountKey(account.ref));
-      await awaitTx(fetcher, result.built.txHash, { address: protocolOf(networkId).accountAddress });
+      let confirmed = true;
+      try {
+        await awaitTx(fetcher, result.built.txHash, { address: protocolOf(networkId).accountAddress, timeoutMs: options.confirmTimeoutMs });
+      } catch {
+        confirmed = false;
+      }
       charged++;
       entry.status = "active";
       entry.lastCharge = { txHash: result.built.txHash, at: Date.now(), amount: result.amount.toString() };
       delete entry.note;
-      log(`✓ charged ${result.amount} units to ${short}: tx ${result.built.txHash}`);
+      log(`✓ charged ${result.amount} units to ${short}: tx ${result.built.txHash}${confirmed ? "" : " (submitted, not confirmed yet)"}`);
+      // Until it confirms, the payer's own UTxOs are unknown: leave the rest to the next pass.
+      if (!confirmed) break;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       entry.note = message.slice(0, 300);
@@ -114,7 +126,7 @@ export async function collectOnce(options: CollectorOptions): Promise<{ charged:
       log(`✗ ${short}: ${message}`);
     }
   }
-  if (statePath) writeFileSync(statePath, `${JSON.stringify(record, null, 2)}\n`);
+  state?.save(record);
   return { charged, checked };
 }
 

@@ -1,0 +1,32 @@
+set shell := ["bash", "-uc"]
+
+# The collector as a scheduled Cloudflare Worker (see README.md).
+default:
+    @just --list
+
+_install:
+    just -f ../off-chain/Justfile build
+    npm install --no-audit --no-fund
+    node scripts/extract-wasm.mjs
+
+# Run it locally against the network in wrangler.jsonc. The key comes from
+# off-chain/.collector.<network>.local (written by `just deploy`). Trigger a
+# pass with: curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"
+dev network="preprod": _install
+    printf 'COLLECTOR_MNEMONIC="%s"\n' "$(cat ../off-chain/.collector.{{network}}.local)" > .dev.vars
+    npx wrangler dev --test-scheduled
+
+# Store the collector's key as the worker's secret (once, and after rotating it)
+secret network="preprod": _install
+    npx wrangler secret put COLLECTOR_MNEMONIC < ../off-chain/.collector.{{network}}.local
+
+# Publish the worker (run `npx wrangler login` once first)
+deploy: _install
+    npx wrangler deploy
+
+# Follow the deployed worker's log
+logs:
+    npx wrangler tail allowance-collector
+
+clean:
+    rm -rf node_modules .wrangler .dev.vars

@@ -1,0 +1,21 @@
+{
+  "name": "allowance-collector-worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Allowance collector as a scheduled Cloudflare Worker: one charging pass a minute",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@meshsdk/core": "2.0.1",
+    "allowance-off-chain": "file:../off-chain"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251001.0",
+    "typescript": "^5.0.0",
+    "wrangler": "^4.0.0"
+  }
+}

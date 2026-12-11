@@ -218,4 +218,4 @@ export function saveDeployment(name: string, deployment: Deployment): string {
   return path;
 }
 
-export { collectOnce, runCollector, type CollectorOptions, type CollectorRecord } from "./collector.js";
+export { collectOnce, runCollector, servedPlans, type CollectorOptions, type CollectorRecord } from "./collector.js";

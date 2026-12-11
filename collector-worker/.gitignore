@@ -1,0 +1,5 @@
+node_modules
+.wrangler
+.dev.vars
+src/wasm
+src/wasm.generated.ts

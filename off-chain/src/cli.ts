@@ -58,7 +58,7 @@ import {
   unsubscribe,
   withdraw,
 } from "./allowance/index.js";
-import { runCollector, servedPlans } from "./collector.js";
+import { type CollectorRecord, runCollector, servedPlans } from "./collector.js";
 import { ensureProtocol } from "./setup.js";
 import { type Deployment, type DeploymentPlan, planOf, plansOf } from "./deployment.js";
 import {
@@ -517,6 +517,12 @@ async function chargingContext(env: AllowanceEnv, ctx: Ctx, deployment: Deployme
   return ctx;
 }
 
+/** The collector's record of what it has seen and done, kept in a JSON file. */
+const fileState = (path: string) => ({
+  load: (): CollectorRecord => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8")) as CollectorRecord) : { subscriptions: {} }),
+  save: (record: CollectorRecord) => writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`),
+});
+
 async function collector() {
   const env = requireEnv();
   const ctx = await contextFromEnv(env);
@@ -529,7 +535,7 @@ async function collector() {
     networkId: ctx.networkId,
     // Every merchant in the directory that lists this key as a charging key.
     plans: () => servedPlans(own.ctx, ctx.provider, ctx.networkId),
-    statePath: `collector-state.${env.deploymentName}.json`,
+    state: fileState(`collector-state.${env.deploymentName}.json`),
     pollMs,
   });
 }
@@ -567,17 +573,21 @@ async function keepOnce(env: AllowanceEnv, ctx: Ctx, deployment: Deployment): Pr
     }
   }
 
+  // How much to keep in reserve: enough for hours by default, for days when
+  // the keeper only runs now and then (a charge costs the collector about
+  // 1.6 ADA: the fee, plus the ADA that travels with the payment).
+  const reserve = (name: string, fallback: number) => BigInt(Math.round((Number(process.env[name] ?? "") || fallback) * 1_000_000));
   const collector = await collectorWallet(env, ctx);
-  await fundTo(ctx, collector.address, 60_000_000n, 150_000_000n, "the collector");
+  await fundTo(ctx, collector.address, reserve("KEEPER_COLLECTOR_MIN_ADA", 60), reserve("KEEPER_COLLECTOR_TOPUP_ADA", 150), "the collector");
 
   const demo = deployment.accounts?.demo;
   if (demo && env.deploymentName !== "mainnet") {
     const view = await awaitAccount(ctx.provider, demo, ctx.networkId);
-    if (tusdIn(view) < 40_000_000n) {
-      const amount = 60_000_000n;
+    if (tusdIn(view) < reserve("KEEPER_ACCOUNT_MIN", 40)) {
+      const amount = reserve("KEEPER_ACCOUNT_TOPUP", 60);
       if ((await balances(ctx, own)).tusd < amount) {
         console.log("Minting test tUSD …");
-        await send(await mintTestTokens(ctx, 500_000_000n), ctx, own);
+        await send(await mintTestTokens(ctx, amount > 500_000_000n ? amount : 500_000_000n), ctx, own);
       }
       console.log(`Adding ${formatAmount(amount)} to the demo account (it held ${formatAmount(tusdIn(view))}) …`);
       await send(await deposit(ctx, demo, testToken(), amount), ctx, protocolOf(ctx.networkId).accountAddress);

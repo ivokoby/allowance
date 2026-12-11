@@ -165,9 +165,15 @@ it leaks, `just -f off-chain/Justfile rotate-key` replaces it and nothing was
 at risk but charges the subscribers already agreed to. It serves every
 merchant in the directory whose Settings lists its key.
 
-To run it on a server: Node 22, this repository built with `just build`, and
-`off-chain/.env.local` with `DEMETER_API_KEY` and `COLLECTOR_MNEMONIC`. Any
-host that keeps a process alive is enough.
+There are two ways to host it:
+
+- **A scheduled worker** ([`collector-worker/`](collector-worker)): a
+  Cloudflare Worker that wakes once a minute and runs the same pass. Its only
+  secret is the collector's key; it reads the chain through Koios, which needs
+  no key. This is what charges the demo on preprod.
+- **A process of your own**: Node 22, this repository built with `just build`,
+  and `off-chain/.env.local` with `DEMETER_API_KEY` and `COLLECTOR_MNEMONIC`.
+  Any host that keeps a process alive is enough.
 
 ## How it pays for itself
 
@@ -212,6 +218,7 @@ v0.2.0) are pre-release and not audited.
 allowance/
 ├── on-chain/      # Aiken: the account validator, the allowances rule and their tests
 ├── off-chain/     # TypeScript SDK (browser + Node), command line, collector, end-to-end test
+├── collector-worker/  # the collector as a scheduled Cloudflare Worker
 ├── frontend/      # Vue 3 web app, signs with the user's CIP-30 wallet
 ├── devnet/        # Yaci DevKit local devnet
 ├── deployments/   # public data of each network's deployment
