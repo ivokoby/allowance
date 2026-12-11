@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: extractions/setup-just@v3
+
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+
+      # On-chain (writes blueprint/plutus.json), then the off-chain SDK.
+      - name: Build
+        run: just build
+
+      - name: On-chain tests
+        run: just test-on-chain
+
+      - name: Off-chain tests
+        run: just test-off-chain
+
+      - name: Web app tests and build
+        run: |
+          just test-frontend
+          just build-frontend
+
+      # The end-to-end test needs a local devnet (Yaci DevKit) and takes
+      # several minutes: run it with `just test` on a machine that has one.
